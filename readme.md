@@ -8,6 +8,8 @@ Hello, welcome to the god of editor VIM !**
 
 This is a configuration of vim via `.vimrc` for most useful skills with the traditional faster way.
 
+> 🐟 **完整使用手册（由 AI 大肥鱼生成）**：[跳到手册](MANUAL.md)。配置由作者精心设计，大肥鱼负责查错、陪跑和写说明书。
+
 ### Functions support
 - [x] [Vim a smile](#vim-a-smile)
 - [x] [Esc](#esc)
@@ -22,7 +24,7 @@ This is a configuration of vim via `.vimrc` for most useful skills with the trad
 - [x] Hex format
 - [x] Document format
 - [x] Section jump: [[、]]、[]、][
-- [x] Async command for anny
+- [x] Async command for any
 - [x] Async result colorful
 - [x] Custom schedule window
 - [x] Grep
@@ -32,7 +34,7 @@ This is a configuration of vim via `.vimrc` for most useful skills with the trad
 - [x] Code comments
 - [x] Git tool
 - [x] Highlight cpp
-- [x] Preview markdown
+- [x] Preview markdown (optional)
 - [x] Translator
 - [x] [LSP](#lsp)
 - [ ] Make
@@ -41,6 +43,10 @@ This is a configuration of vim via `.vimrc` for most useful skills with the trad
 > note: full test on linux/wsl but not windows!
 
 > note: only support vim9 in the latest version, checkout history for vim8
+
+> note: Markdown 预览插件默认是注释状态，需要时按 [MANUAL.md](MANUAL.md) 的 12.1 启用。
+
+> note: 完整使用手册（含每个功能的用法、快捷键、FAQ）：[🐟 Manual](MANUAL.md)。
 
 
 
