@@ -1291,7 +1291,7 @@ def AsyncHighlight()
 enddef
 
 def AsyncHighlight_git(cmd: string)
-    if cmd !~# '^Async git \%(diff\|log\|show\|status\)\%(\s\|$\)'
+    if cmd !~# '^Async git \%(diff\|log\|show\|status\|branch\)\%(\s\|$\)'
         return
     endif
 
@@ -1323,6 +1323,19 @@ def AsyncHighlight_git(cmd: string)
     highlight default qfGitStatusUnstaged ctermfg=red   guifg=#e06c75
     highlight default qfGitStatusClean    ctermfg=green guifg=#98c379
     highlight default qfGitStatusHint     ctermfg=gray  guifg=#5c6370
+
+    # Branch
+    highlight default qfGitBranchCurrent  ctermfg=green   guifg=#98c379 cterm=bold gui=bold
+    highlight default qfGitBranchHead     ctermfg=yellow  guifg=#e5c07b cterm=bold gui=bold
+    highlight default qfGitBranchLocal    ctermfg=cyan    guifg=#56b6c2
+    highlight default qfGitBranchRemote   ctermfg=magenta guifg=#c678dd
+    highlight default qfGitBranchTracking ctermfg=yellow  guifg=#e5c07b
+    highlight default qfGitBranchGone     ctermfg=red     guifg=#e06c75
+    highlight default qfGitBranchAhead    ctermfg=green   guifg=#98c379
+    highlight default qfGitBranchBehind   ctermfg=red     guifg=#e06c75
+    highlight default qfGitBranchHash     ctermfg=yellow  guifg=#e5c07b
+    highlight default qfGitBranchMessage  ctermfg=white   guifg=#abb2bf
+    highlight default qfGitBranchInfo     ctermfg=gray    guifg=#5c6370
 
     # git diff --check：错误说明及对应的新增行
     highlight default qfGitCheckError    ctermfg=red    guifg=#e06c75
@@ -1385,6 +1398,55 @@ def AsyncHighlight_git(cmd: string)
                     matchaddpos(group, [[lnum, 1, strlen(textline)]]))
             endif
         endfor
+        return
+    endif
+
+    if cmd =~# '^Async git branch\%(\s\|$\)'
+        # --show-current：只有一行分支名
+        if cmd =~# '\%(^\|\s\)--show-current\%(\s\|$\)'
+            add(w:async_highlight_ids, matchadd('qfGitBranchCurrent', prefix .. '\zs\S\+', 35))
+            return
+        endif
+
+        # 当前分支：* main；detached HEAD：(HEAD detached at ...)
+        add(w:async_highlight_ids, matchadd('qfGitBranchHead',
+            prefix .. '\* \zs(\%(HEAD detached\|no branch\).*)', 40))
+        add(w:async_highlight_ids, matchadd('qfGitBranchCurrent',
+            prefix .. '\* \zs\S\+', 35))
+
+        # 远端分支：git branch -a 显示 remotes/...；git branch -r 显示 origin/...
+        add(w:async_highlight_ids, matchadd('qfGitBranchRemote',
+            prefix .. '\zsremotes/\S\+', 20))
+        if cmd =~# '\%(^\|\s\)-\%(-remotes\|r\)\%(\s\|$\)'
+            add(w:async_highlight_ids, matchadd('qfGitBranchRemote',
+                prefix .. '\zs\S\+', 18))
+        endif
+
+        # 本地分支：排除当前的 * 行和 remotes/ 行
+        add(w:async_highlight_ids, matchadd('qfGitBranchLocal',
+            prefix .. '\zs\%(\* \|remotes/\)\@!\S\+', 10))
+
+        # -vv：短哈希、tracking 信息、ahead/behind/gone、提交说明
+        add(w:async_highlight_ids, matchadd('qfGitBranchHash',
+            prefix .. '\%(\* \)\?\S\+\s\+\zs\x\{7,64\}\ze\s', 22))
+        add(w:async_highlight_ids, matchadd('qfGitBranchGone',
+            prefix .. '\%(\* \)\?\S\+\s\+\x\{7,64\}\s\+\zs\[[^]]*gone[^]]*\]', 32))
+        add(w:async_highlight_ids, matchadd('qfGitBranchBehind',
+            prefix .. '\%(\* \)\?\S\+\s\+\x\{7,64\}\s\+\zs\[[^]]*behind[^]]*\]', 31))
+        add(w:async_highlight_ids, matchadd('qfGitBranchAhead',
+            prefix .. '\%(\* \)\?\S\+\s\+\x\{7,64\}\s\+\zs\[[^]]*ahead[^]]*\]', 30))
+        add(w:async_highlight_ids, matchadd('qfGitBranchTracking',
+            prefix .. '\%(\* \)\?\S\+\s\+\x\{7,64\}\s\+\zs\[[^]]*\]', 25))
+
+        # remotes/origin/HEAD -> origin/main 的箭头与目标
+        add(w:async_highlight_ids, matchadd('qfGitBranchInfo',
+            prefix .. '.\{-}\zs->\ze\s\+\S\+', 24))
+        add(w:async_highlight_ids, matchadd('qfGitBranchRemote',
+            prefix .. '.\{-}->\s\+\zs\S\+', 24))
+
+        # -vv 的提交说明（-v/--verbose 都会出现短哈希）
+        add(w:async_highlight_ids, matchadd('qfGitBranchMessage',
+            prefix .. '\%(\* \)\?\S\+\s\+\x\{7,64\}\s\+\zs\S.*', 5))
         return
     endif
 

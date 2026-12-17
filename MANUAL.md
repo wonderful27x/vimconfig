@@ -624,11 +624,12 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 #### 8.9 彩色结果
 
-当 quickfix 标题以 `Async git ...` 开头，且命令是 `git diff/log/show/status` 时，Async 会给 quickfix 上色：
+当 quickfix 标题以 `Async git ...` 开头，且命令是 `git diff/log/show/status/branch` 时，Async 会给 quickfix 上色：
 
 - diff：新增/删除/修改/文件头/元信息；
 - log/show：commit、Author/Date、引用、stat；
 - status：staged/unstaged/untracked 分区；
+- branch：当前分支（加粗）、本地分支、远端分支、tracking（ahead/behind/gone）、短哈希和提交说明；detached HEAD 会单独标出；
 - `git diff --check`：错误位置和行尾空白。
 
 颜色是 quickfix 窗口级的 `matchadd`，不影响别的 buffer。
