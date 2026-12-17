@@ -621,6 +621,7 @@ var S_async_max_fill_first_time: number = 1000
 #     env: '',      "是否继承vim终端env，模拟tty
 #     o: '',        "命令结束后是否打开quickfix
 #     m: ''         "命令行打印out/err, 过程和状态信息隐藏
+#     nr: '',       "输出再按\r切分
 #     ts: '',       "命令执行起始时间
 #     te: '',       "命令执行结束时间
 #     nouts: 0,     "命令结果out数
@@ -898,20 +899,34 @@ enddef
 # }}}
 
 # ==========async的回调及后处理========== {{{
+def SplitAsyncOutput(subjob: any, msg: string): list<string>
+    if get(subjob, 'nr', '1') == '1' && msg =~# '\r'
+        return split(msg, '\r')
+    endif
+    return [msg]
+enddef
+
 def OnJobOut(key: string, ch: channel, msg: string)
     # OnJobExit后仍可能收到OnJobOut和OnJobErr
     if !has_key(S_async_jobs, key) | return | endif
 
     var subjob = GetCurrSubjob(key)
 
-    call add(S_async_jobs[key].outs, msg)
+    # 对\r进行切分, 如果设置了nr=1
+    var msgs = SplitAsyncOutput(subjob, msg)
+    for part in msgs
+        call add(S_async_jobs[key].outs, part)
+    endfor
+
     subjob.nouts = len(S_async_jobs[key].outs)
 
     # 如果out不会填充到quickfix，就打印它
     # 如果m=1也打印，因为过程信息没有了
     if subjob.m == '1' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
         # echom GetCurrSubjobProgram(key) .. ": " .. msg
-        echom msg
+        for part in msgs
+            echom part
+        endfor
     endif
 enddef
 
@@ -921,14 +936,20 @@ def OnJobErr(key: string, ch: channel, msg: string)
 
     var subjob = GetCurrSubjob(key)
 
-    call add(S_async_jobs[key].errs, msg)
+    var msgs = SplitAsyncOutput(subjob, msg)
+    for part in msgs
+        call add(S_async_jobs[key].errs, part)
+    endfor
+
     subjob.nerrs = len(S_async_jobs[key].errs)
 
     # 如果err不会填充到quickfix，就打印它
     # 如果m=1也打印，因为过程信息没有了
     if subjob.m == '1' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
         # echom GetCurrSubjobProgram(key) .. ": " .. msg
-        echom msg
+        for part in msgs
+            echom part
+        endfor
     endif
 enddef
 
@@ -1795,6 +1816,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         env: '',
         o: '0',
         m: '0',
+        nr: '1',
         ts: '',
         te: '',
         nouts: 0,
@@ -1866,6 +1888,9 @@ def ParseAsyncArgs(args: string, subcmd: string): list<dict<any>>
         if !empty(cmd_ctr.m)
             subjob.m = cmd_ctr.m
         endif
+        if !empty(cmd_ctr.nr)
+            subjob.nr = cmd_ctr.nr
+        endif
 
         # 加入到列表
         call add(subjobs, subjob)
@@ -1876,7 +1901,7 @@ enddef
 
 # 从<...|...>中解析出fmt、o等参数
 def GetCtrFromPrecmd(pre_cmd: string): any
-    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'o': '', 'm': '', 'len': ''}
+    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
 
     if pre_cmd !~# '^<.*>$'
         return cmd_ctr
@@ -1896,6 +1921,8 @@ def GetCtrFromPrecmd(pre_cmd: string): any
             cmd_ctr.o = strpart(field, strlen('o='))
         elseif field =~# '^m='
             cmd_ctr.m = strpart(field, strlen('m='))
+        elseif field =~# '^nr='
+            cmd_ctr.nr = strpart(field, strlen('nr='))
         elseif field =~# '^len='
             cmd_ctr.len = strpart(field, strlen('len='))
         endif
