@@ -510,7 +510,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 #### 8.2 选项
 
-默认值：`<m=0|o=0|env=0|fil=all|len=0|fmt=>`，多个选项用 `|` 组合在 `<>` 里。
+默认值：`<m=0|o=0|env=0|fil=all|len=0|fmt=|mode=nl>`，多个选项用 `|` 组合在 `<>` 里。
 
 | 选项 | 说明 |
 |---|---|
@@ -519,6 +519,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 | `fil=none/out/err/all/asp` | 结果如何进 quickfix：不填 / 只 stdout / 只 stderr / 两者同一列表 / 两者分开两个列表 |
 | `fmt=...` | 给 quickfix 用的 errorformat，例如 `fmt=%f:%l:%m` |
 | `env=1` | 继承终端环境并用 pty 运行（给那些检查 `isatty`/`TERM` 的程序） |
+| `mode=nl/raw` | 输出读取模式：`nl` 按换行切分；`raw` 直接接收原始 chunk，适合用 `\r` 刷新的进度命令 |
 | `len=N` | 多命令时，指定当前命令的字符数；`len=0` 表示“当前命令里没有 `\|`，切到下一个 `\|` 为止” |
 
 > `env=1` 只负责让程序以为自己在终端里，**不提供输入通道**；需要交互请用 `:terminal`（或 asyncrun.vim）。
@@ -580,7 +581,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 - `fil=out` / `err`：只要其中一种；
 - `fil=none`：不填 quickfix（配合 `m=1` 只看命令行）；
 - `o=1`：结束后自动打开 quickfix；
-- 程序名有默认配置：`grep`、`rg`、`git` 会自动设置合适的 `fmt`/`fil`/`o`，其中 `git diff --check` 还带 `%f:%l:%m`。
+- 程序名有默认配置：`grep`、`rg`、`git` 会自动设置合适的 `fmt`/`fil`/`o`，其中 `git diff --check` 还带 `%f:%l:%m`；含 `--progress` 的 git 命令默认 `m=2`、`mode=raw`。
 
 例子：
 
@@ -593,7 +594,8 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 - `m=0`（默认）：命令行显示 `Async-<程序名> running ... /` 的自转进度，结束后显示 `outs + errs + 耗时`。
 - `m=1`：不显示进度，直接把输出 `echo` 出来。
-- `m=2`：显示进度，并在 `running ...` 后面附带最后一条 stdout/stderr 输出（适合 `git clone --progress` 这类持续输出进度的命令）。
+- `m=2`：显示进度，并在 `running ...` 后面附带最后一条 stdout/stderr 输出。
+- `mode=raw`：实时接收原始输出，不等待换行，适合 `git clone --progress` 这类用 `\r` 刷新进度的命令；含 `--progress` 的 git 命令已默认使用 `mode=raw`。需要中间进度显示时配合 `m=2` 使用。
 - 如果一次结果超过约 **1000 行**，Async 会先填一部分，然后问你 `是否加载剩余 N 行？(yes/no)`；这是为了防止一次性 `setqflist` 卡住 UI。
 
 > 大输出建议保持默认 `m=0`（不把输出 `echo` 到 messages）或配合 `fil=none`；超过约 1000 行会给一次加载确认。也可以自己改 `.vimrc` 里的 `S_async_max_fill_first_time`。

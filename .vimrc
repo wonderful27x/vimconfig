@@ -619,6 +619,7 @@ var S_async_max_fill_first_time: number = 1000
 #     fmt: '',      "输出格式
 #     fil: '',      "填充类型，none/all/asp/out/err
 #     env: '',      "是否继承vim终端env，模拟tty
+#     mode: 'nl',   "输出读取模式 nl/raw
 #     o: '',        "命令结束后是否打开quickfix
 #     m: ''         "命令行打印out/err, 过程和状态信息隐藏
 #     nr: '',       "输出再按\r切分
@@ -641,6 +642,9 @@ var S_async_max_fill_first_time: number = 1000
 #     state: 'uninit',    "状态, 分为uninit/running/stopping/done/xdone, 用于时序控制
 #     outs: [],           "标准输出
 #     errs: [],           "错误输出
+#     last_output: '',    "最后一条输出(m=2时显示)
+#     out_buf: '',        "raw模式下stdout未完结的缓冲
+#     err_buf: '',        "raw模式下stderr未完结的缓冲
 #     prog_idx: 0,        "进度索引
 #     subjobs: [],        "子任务列表
 #     subjob_id: 0,       "当前子任务索引
@@ -695,11 +699,13 @@ def AsyncHelp()
     var helps = []
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
-    add(helps, '    <options>: default is <m=0|o=0|env=0|fil=all|len=0|fmt=>')
-    add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr')
+    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mode=nl>')
+    add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr (default: 2)')
+    add(helps, '             0: show working message and job stats only')
+    add(helps, '             1: hide working message, print stdout/stderr directly')
+    add(helps, '             2: show working message and the last stdout/stderr item behind it')
     add(helps, '             if you want to run a simple command let "m=1" is very useful')
     add(helps, '             examples: "Async <m=1> ls -lh .vimrc" you will see the result in command line directly')
-    add(helps, '             specially: m=2 also shows the last stdout/stderr item behind job working message')
     add(helps, '        o  : auto open quickfix window after job done for 1')
     add(helps, '        fil: what to set to quickfix.')
     add(helps, '             none: nothing to set to quickfix.')
@@ -717,6 +723,8 @@ def AsyncHelp()
     add(helps, '        fmt: errformat for quickfix')
     add(helps, '        env: inherit terminal environment for 1')
     add(helps, '             examples: "Async <m=1|env=1> echo $TERM"')
+    add(helps, '        mode: output read mode nl/raw; nl splits lines, raw receives chunks directly')
+    add(helps, '             raw is useful for \r progress; git commands with --progress default to raw')
 
     call setqflist([], ' ', {
         title: "Async help",
@@ -765,6 +773,8 @@ def Async(args: string, subcmd: string)
         outs: [],
         errs: [],
         last_output: '',
+        out_buf: '',
+        err_buf: '',
         prog_idx: 0,
         subjobs: subjobs,
         subjob_id: 0,
@@ -840,6 +850,8 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     S_async_jobs[key].outs = []
     S_async_jobs[key].errs = []
     S_async_jobs[key].last_output = ''
+    S_async_jobs[key].out_buf = ''
+    S_async_jobs[key].err_buf = ''
     S_async_jobs[key].prog_idx = 0
     # 最关键的
     S_async_jobs[key].subjob_id = subjob_id
@@ -850,18 +862,20 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     curr_subjob.ts = string(reltime())
 
     # 异步任务
-    # out_mode/err_mode: nl: 按换行符切分输出，否则可能是半行
+    # mode: nl 按换行符切分输出，raw 直接接收输出 chunk，适合使用\r刷新的进度命令
+    # raw 模式下 chunk 可能在一行中间断开，由 OnJobOut/OnJobErr 自己拼行
     # out_cb : 标准输出回调
     # err_cb : 标准错误回调
     # exit_cb: 进程退出回调
+    var job_out_mode = curr_subjob.mode ==# 'raw' ? 'raw' : 'nl'
     var async_job: any = v:null
     if curr_subjob.env == '1'
         # echom "has env: " .. curr_subjob.env
         async_job = job_start(shell_cmd, {
             env: environ(),
             pty: 1,
-            out_mode: 'nl',
-            err_mode: 'nl',
+            out_mode: job_out_mode,
+            err_mode: job_out_mode,
             out_cb: (ch, msg) => OnJobOut(key, ch, msg),
             err_cb: (ch, msg) => OnJobErr(key, ch, msg),
             close_cb: (ch) => OnJobClose(key, ch),
@@ -870,8 +884,8 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     else
         # echom "no env: " .. curr_subjob.env
         async_job = job_start(shell_cmd, {
-            out_mode: 'nl',
-            err_mode: 'nl',
+            out_mode: job_out_mode,
+            err_mode: job_out_mode,
             out_cb: (ch, msg) => OnJobOut(key, ch, msg),
             err_cb: (ch, msg) => OnJobErr(key, ch, msg),
             close_cb: (ch) => OnJobClose(key, ch),
@@ -902,6 +916,7 @@ enddef
 # }}}
 
 # ==========async的回调及后处理========== {{{
+# nl模式下每行已经由Vim切好，这里只负责按\r切出进度片段
 def SplitAsyncOutput(subjob: any, msg: string): list<string>
     if get(subjob, 'nr', '1') == '1' && msg =~# '\r'
         return split(msg, '\r')
@@ -909,30 +924,144 @@ def SplitAsyncOutput(subjob: any, msg: string): list<string>
     return [msg]
 enddef
 
+# 处理raw模式下已经确认完结的一段输出(末尾一定带分隔符)
+# 先按\n分行并保留真正的空行，nr=1时再把每行按\r切成多个进度片段
+def SplitRawOutput(complete: string, nr: string): list<string>
+    var msgs = []
+    var ends_nl = complete =~# '\n$'
+    var nl_parts = split(complete, '\n', 1)
+    if ends_nl && !empty(nl_parts)
+        # 末尾的\n是分隔符，不是多出来的一行空行
+        remove(nl_parts, -1)
+    endif
+
+    for part in nl_parts
+        if nr == '1' && part =~# '\r'
+            var cr_parts = split(part, '\r', 1)
+            # \r开头的进度行会切出空片段，首尾空片段去掉，中间空行保留
+            while !empty(cr_parts) && cr_parts[0] == ''
+                remove(cr_parts, 0)
+            endwhile
+            while !empty(cr_parts) && cr_parts[-1] == ''
+                remove(cr_parts, -1)
+            endwhile
+            extend(msgs, cr_parts)
+        elseif nr != '1' && part =~# '\r$'
+            # nr=0时不按\r切分，只去掉CRLF行尾的\r，和nl模式保持一致
+            add(msgs, substitute(part, '\r$', '', ''))
+        else
+            add(msgs, part)
+        endif
+    endfor
+    return msgs
+enddef
+
+# 从raw chunk中提取已经完结的输出，返回:
+#   msgs   : 已完结、可以写入outs/errs的片段
+#   display: 未完结尾部raw_tail清理后的文本，仅用于m=2显示
+# 未完结的原始尾部raw_tail会保存在out_buf/err_buf中，等待下一个chunk拼接
+def ExtractRawOutput(key: string, stream: string, nr: string, msg: string): dict<any>
+    var bufkey = stream ==# 'out' ? 'out_buf' : 'err_buf'
+    # 上次没处理完的尾巴 + 这次的新chunk
+    var buf = S_async_jobs[key][bufkey] .. msg
+    var effective = buf
+    if nr == '1' && buf =~# '\r$'
+        # 末尾的\r可能是被chunk切开的\r\n，先留到下次再判断
+        effective = strpart(buf, 0, strlen(buf) - 1)
+    endif
+
+    # 找到最后一个真正的分隔符位置，它之前的内容都是完结的
+    var cut = strridx(effective, "\n")
+    if nr == '1'
+        cut = max([cut, strridx(effective, "\r")])
+    endif
+
+    var msgs = []
+    var raw_tail = buf
+    if cut >= 0
+        var complete = strpart(effective, 0, cut + 1)
+        raw_tail = strpart(buf, cut + 1)
+        msgs = SplitRawOutput(complete, nr)
+    endif
+
+    # 原始尾巴保留下来，等下一个chunk拼成完整行
+    S_async_jobs[key][bufkey] = raw_tail
+
+    # 展示给命令行的版本不能带\r，否则光标会回到行首；只更新last_output，不进quickfix
+    var display = raw_tail
+    if nr == '1'
+        display = substitute(display, '\r', '', 'g')
+    else
+        display = matchstr(display, '[^\r]*$')
+    endif
+    return {msgs: msgs, display: display}
+enddef
+
+# 把已完结的输出追加到outs/errs，更新计数、last_output和按需echo
+def AppendAsyncOutput(key: string, stream: string, msgs: list<string>)
+    if empty(msgs) | return | endif
+    var subjob = GetCurrSubjob(key)
+    if stream ==# 'out'
+        for part in msgs
+            call add(S_async_jobs[key].outs, part)
+        endfor
+        subjob.nouts = len(S_async_jobs[key].outs)
+        # 如果out不会填充到quickfix，就打印它
+        # 如果m=1也打印，因为过程信息没有了
+        if subjob.m == '1' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
+            # echom GetCurrSubjobProgram(key) .. ": " .. msg
+            for part in msgs
+                echom part
+            endfor
+        endif
+    else
+        for part in msgs
+            call add(S_async_jobs[key].errs, part)
+        endfor
+        subjob.nerrs = len(S_async_jobs[key].errs)
+        # 如果err不会填充到quickfix，就打印它
+        # 如果m=1也打印，因为过程信息没有了
+        if subjob.m == '1' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
+            # echom GetCurrSubjobProgram(key) .. ": " .. msg
+            for part in msgs
+                echom part
+            endfor
+        endif
+    endif
+    S_async_jobs[key].last_output = msgs[-1]
+enddef
+
+# 子任务结束时把raw缓冲里剩下的尾巴刷出来
+# 传入一个虚拟\n，复用ExtractRawOutput的切分逻辑，把残留当作最后一行处理
+def FlushRawOutput(key: string, stream: string)
+    var bufkey = stream ==# 'out' ? 'out_buf' : 'err_buf'
+    if empty(S_async_jobs[key][bufkey])
+        return
+    endif
+    var subjob = GetCurrSubjob(key)
+    var res = ExtractRawOutput(key, stream, subjob.nr, "\n")
+    call AppendAsyncOutput(key, stream, res.msgs)
+    if !empty(res.display)
+        S_async_jobs[key].last_output = res.display
+    endif
+enddef
+
 def OnJobOut(key: string, ch: channel, msg: string)
     # OnJobExit后仍可能收到OnJobOut和OnJobErr
     if !has_key(S_async_jobs, key) | return | endif
 
     var subjob = GetCurrSubjob(key)
-
-    # 对\r进行切分, 如果设置了nr=1
-    var msgs = SplitAsyncOutput(subjob, msg)
-    for part in msgs
-        call add(S_async_jobs[key].outs, part)
-    endfor
-    if !empty(msgs)
-        S_async_jobs[key].last_output = msgs[-1]
-    endif
-
-    subjob.nouts = len(S_async_jobs[key].outs)
-
-    # 如果out不会填充到quickfix，就打印它
-    # 如果m=1也打印，因为过程信息没有了
-    if subjob.m == '1' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
-        # echom GetCurrSubjobProgram(key) .. ": " .. msg
-        for part in msgs
-            echom part
-        endfor
+    if subjob.mode ==# 'raw'
+        # raw模式收到的chunk可能不完整，先拼行再处理
+        var res = ExtractRawOutput(key, 'out', subjob.nr, msg)
+        call AppendAsyncOutput(key, 'out', res.msgs)
+        # 还没遇到分隔符的尾巴也要立刻显示出来，让m=2能看到实时进度
+        if !empty(res.display)
+            S_async_jobs[key].last_output = res.display
+        endif
+    else
+        # nl模式下的解析，对\r进行切分, 如果设置了nr=1
+        call AppendAsyncOutput(key, 'out', SplitAsyncOutput(subjob, msg))
     endif
 enddef
 
@@ -941,24 +1070,16 @@ def OnJobErr(key: string, ch: channel, msg: string)
     if !has_key(S_async_jobs, key) | return | endif
 
     var subjob = GetCurrSubjob(key)
-
-    var msgs = SplitAsyncOutput(subjob, msg)
-    for part in msgs
-        call add(S_async_jobs[key].errs, part)
-    endfor
-    if !empty(msgs)
-        S_async_jobs[key].last_output = msgs[-1]
-    endif
-
-    subjob.nerrs = len(S_async_jobs[key].errs)
-
-    # 如果err不会填充到quickfix，就打印它
-    # 如果m=1也打印，因为过程信息没有了
-    if subjob.m == '1' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
-        # echom GetCurrSubjobProgram(key) .. ": " .. msg
-        for part in msgs
-            echom part
-        endfor
+    if subjob.mode ==# 'raw'
+        # raw模式收到的chunk可能不完整，先拼行再处理
+        var res = ExtractRawOutput(key, 'err', subjob.nr, msg)
+        call AppendAsyncOutput(key, 'err', res.msgs)
+        # 还没遇到分隔符的尾巴也要立刻显示出来，让m=2能看到实时进度
+        if !empty(res.display)
+            S_async_jobs[key].last_output = res.display
+        endif
+    else
+        call AppendAsyncOutput(key, 'err', SplitAsyncOutput(subjob, msg))
     endif
 enddef
 
@@ -969,6 +1090,11 @@ def OnJobClose(key: string, ch: channel)
     # echom "!!!OnJobClose"
     # LogEvent('CLOSE')
     if !has_key(S_async_jobs, key) | return | endif
+    if GetCurrSubjob(key).mode ==# 'raw'
+        # close前先把raw缓冲里没换行的尾巴刷出来，避免丢最后一段输出
+        call FlushRawOutput(key, 'out')
+        call FlushRawOutput(key, 'err')
+    endif
     S_async_jobs[key].close_done = v:true
     AsyncJobFinish(key)
 enddef
@@ -1832,8 +1958,9 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         fmt: '',
         fil: 'all',
         env: '',
+        mode: 'nl',
         o: '0',
-        m: '0',
+        m: '2',
         nr: '1',
         ts: '',
         te: '',
@@ -1857,6 +1984,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         endif
         if cmd =~# '--progress'
             default_job.m = '2'
+            default_job.mode = 'raw'
         endif
         if cmd ==# 'git --version'
             default_job.m = last ? '1' : default_job.m
@@ -1903,6 +2031,12 @@ def ParseAsyncArgs(args: string, subcmd: string): list<dict<any>>
         if !empty(cmd_ctr.env)
             subjob.env = cmd_ctr.env
         endif
+        if !empty(cmd_ctr.mode)
+            subjob.mode = cmd_ctr.mode
+            if cmd_ctr.mode !=# 'nl' && cmd_ctr.mode !=# 'raw'
+                echom "Warning: only support mode=[nl/raw], but is " .. subjob.mode
+            endif
+        endif
         if !empty(cmd_ctr.o)
             subjob.o = cmd_ctr.o
         endif
@@ -1922,7 +2056,7 @@ enddef
 
 # 从<...|...>中解析出fmt、o等参数
 def GetCtrFromPrecmd(pre_cmd: string): any
-    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
+    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'mode': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
 
     if pre_cmd !~# '^<.*>$'
         return cmd_ctr
@@ -1938,6 +2072,8 @@ def GetCtrFromPrecmd(pre_cmd: string): any
             cmd_ctr.fil = strpart(field, strlen('fil='))
         elseif field =~# '^env='
             cmd_ctr.env = strpart(field, strlen('env='))
+        elseif field =~# '^mode='
+            cmd_ctr.mode = strpart(field, strlen('mode='))
         elseif field =~# '^o='
             cmd_ctr.o = strpart(field, strlen('o='))
         elseif field =~# '^m='
