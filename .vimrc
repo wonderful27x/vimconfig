@@ -696,9 +696,10 @@ def AsyncHelp()
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
     add(helps, '    <options>: default is <m=0|o=0|env=0|fil=all|len=0|fmt=>')
-    add(helps, '        m  : print job working message for 0 and 1 will only print stdout/stderr')
+    add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr')
     add(helps, '             if you want to run a simple command let "m=1" is very useful')
     add(helps, '             examples: "Async <m=1> ls -lh .vimrc" you will see the result in command line directly')
+    add(helps, '             specially: m=2 also shows the last stdout/stderr item behind job working message')
     add(helps, '        o  : auto open quickfix window after job done for 1')
     add(helps, '        fil: what to set to quickfix.')
     add(helps, '             none: nothing to set to quickfix.')
@@ -763,6 +764,7 @@ def Async(args: string, subcmd: string)
         state: 'uninit',
         outs: [],
         errs: [],
+        last_output: '',
         prog_idx: 0,
         subjobs: subjobs,
         subjob_id: 0,
@@ -814,7 +816,7 @@ enddef
 # ==========async的启动========== {{{
 # 启动一个timer
 def StartAsyncTimer(key: string, tms: number)
-    if GetCurrSubjob(key).m == '0'
+    if GetCurrSubjob(key).m != '1'
         echo "Async-" .. GetCurrSubjobProgram(key) .. " running ... |"
     endif
 
@@ -837,6 +839,7 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     S_async_jobs[key].state = 'uninit'
     S_async_jobs[key].outs = []
     S_async_jobs[key].errs = []
+    S_async_jobs[key].last_output = ''
     S_async_jobs[key].prog_idx = 0
     # 最关键的
     S_async_jobs[key].subjob_id = subjob_id
@@ -917,6 +920,9 @@ def OnJobOut(key: string, ch: channel, msg: string)
     for part in msgs
         call add(S_async_jobs[key].outs, part)
     endfor
+    if !empty(msgs)
+        S_async_jobs[key].last_output = msgs[-1]
+    endif
 
     subjob.nouts = len(S_async_jobs[key].outs)
 
@@ -940,6 +946,9 @@ def OnJobErr(key: string, ch: channel, msg: string)
     for part in msgs
         call add(S_async_jobs[key].errs, part)
     endfor
+    if !empty(msgs)
+        S_async_jobs[key].last_output = msgs[-1]
+    endif
 
     subjob.nerrs = len(S_async_jobs[key].errs)
 
@@ -1022,7 +1031,7 @@ def AsyncJobFinish(key: string)
         curr_subjob.te = time
 
         # 启动一个新的job执行后续任务
-        if curr_subjob.m == '0'
+        if curr_subjob.m != '1'
             echo "Async-" .. GetCurrSubjobProgram(key) .. " running ... |"
         endif
         var subjob_id = job.subjob_id + 1
@@ -1033,7 +1042,7 @@ enddef
 def AsyncJobDone(key: string, code: number)
     var subjob = GetCurrSubjob(key)
 
-    if subjob.m == '0'
+    if subjob.m != '1'
         echom "Async-" .. GetCurrSubjobProgram(key) .. " finish(" .. string(code) .. "). Processing data ..."
     endif
 
@@ -1045,7 +1054,7 @@ def AsyncJobDone(key: string, code: number)
     var ts_list = eval(subjob.ts)
     var time = printf('%.1f', reltimefloat(reltime(ts_list)))
 
-    if subjob.m == '0'
+    if subjob.m != '1'
         echom "Async-" .. GetCurrSubjobProgram(key) .. finish_type .. num.n_outs .. " outs + " .. num.n_errs .. ' errs | ' .. time .. 's'
     endif
 enddef
@@ -1628,9 +1637,18 @@ def AsyncTick(key: string, timer: number)
     S_async_tick_ctr.index = (S_async_tick_ctr.index + 1) % len(chars)
     # 在timer的回调中，echo后面不要有任何代码，否则光标会闪烁!!!
 
-    if GetCurrSubjob(key).m == '0'
-        echo 'Async-' .. GetCurrSubjobProgram(key) .. ' running ... ' .. chars[S_async_tick_ctr.index]
+    var extra_msg = GetCurrSubjob(key).m == '2' ? GetLastItemOfOutput(key, ' | ') : ""
+    if GetCurrSubjob(key).m != '1'
+        echo 'Async-' .. GetCurrSubjobProgram(key) .. ' running ... ' .. chars[S_async_tick_ctr.index] .. extra_msg
     endif
+enddef
+
+def GetLastItemOfOutput(key: string, prefix: string): string
+    var last = get(S_async_jobs[key], 'last_output', '')
+    if empty(last)
+        return ''
+    endif
+    return prefix .. last
 enddef
 # }}}
 
@@ -1836,6 +1854,9 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
     elseif program ==# 'git'
         if cmd ==# 'git diff --check'
             default_job.fmt = '%f:%l:%m'
+        endif
+        if cmd =~# '--progress'
+            default_job.m = '2'
         endif
         if cmd ==# 'git --version'
             default_job.m = last ? '1' : default_job.m

@@ -514,7 +514,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 | 选项 | 说明 |
 |---|---|
-| `m=0` / `m=1` | `0` 显示进度和统计；`1` 把 stdout/stderr 直接 `echo` 到命令行（适合 `ls` 这种看一眼就走的命令） |
+| `m=0` / `m=1` / `m=2` | `0` 显示进度和统计；`1` 不显示进度，把 stdout/stderr 直接 `echo` 到命令行（适合 `ls` 这种看一眼就走的命令）；`2` 显示进度，并在 `running ...` 后附带最后一条 stdout/stderr 输出 |
 | `o=1` | 命令结束后自动打开 quickfix |
 | `fil=none/out/err/all/asp` | 结果如何进 quickfix：不填 / 只 stdout / 只 stderr / 两者同一列表 / 两者分开两个列表 |
 | `fmt=...` | 给 quickfix 用的 errorformat，例如 `fmt=%f:%l:%m` |
@@ -537,6 +537,9 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 " 编译：Make 没有专门命令，Async 就是最直接的替代
 :Async make -j8
+
+" 看进度，并在 running 后面显示最后一条输出
+:Async <m=2> make -j8
 
 " Git 三连
 :Async git status
@@ -590,6 +593,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 - `m=0`（默认）：命令行显示 `Async-<程序名> running ... /` 的自转进度，结束后显示 `outs + errs + 耗时`。
 - `m=1`：不显示进度，直接把输出 `echo` 出来。
+- `m=2`：显示进度，并在 `running ...` 后面附带最后一条 stdout/stderr 输出（适合 `git clone --progress` 这类持续输出进度的命令）。
 - 如果一次结果超过约 **1000 行**，Async 会先填一部分，然后问你 `是否加载剩余 N 行？(yes/no)`；这是为了防止一次性 `setqflist` 卡住 UI。
 
 > 大输出建议保持默认 `m=0`（不把输出 `echo` 到 messages）或配合 `fil=none`；超过约 1000 行会给一次加载确认。也可以自己改 `.vimrc` 里的 `S_async_max_fill_first_time`。
