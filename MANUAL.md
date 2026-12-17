@@ -64,7 +64,7 @@
 
 ```vim
 :Vim
-:Async <m=0> echo "hello from the big fish"
+:Async <m=1> echo "hello from the big fish"
 :AsyncQuery
 :Async <m=0> sleep 5
 :AsyncStop --name=sleep
@@ -510,11 +510,11 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 #### 8.2 选项
 
-默认值：`<m=1|o=0|env=0|fil=all|len=0|fmt=>`，多个选项用 `|` 组合在 `<>` 里。
+默认值：`<m=0|o=0|env=0|fil=all|len=0|fmt=>`，多个选项用 `|` 组合在 `<>` 里。
 
 | 选项 | 说明 |
 |---|---|
-| `m=1` / `m=0` | `1` 显示进度和统计；`0` 把 stdout/stderr 直接 `echo` 到命令行（适合 `ls` 这种看一眼就走的命令） |
+| `m=0` / `m=1` | `0` 显示进度和统计；`1` 把 stdout/stderr 直接 `echo` 到命令行（适合 `ls` 这种看一眼就走的命令） |
 | `o=1` | 命令结束后自动打开 quickfix |
 | `fil=none/out/err/all/asp` | 结果如何进 quickfix：不填 / 只 stdout / 只 stderr / 两者同一列表 / 两者分开两个列表 |
 | `fmt=...` | 给 quickfix 用的 errorformat，例如 `fmt=%f:%l:%m` |
@@ -527,13 +527,13 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 ```vim
 " 看一眼就走：直接把输出打到命令行
-:Async <m=0> ls -lh .vimrc
+:Async <m=1> ls -lh .vimrc
 
 " 搜索：结束后自动打开 quickfix
 :Async <o=1> grep -Rn "TODO" .
 
 " 看终端环境
-:Async <m=0|env=1> echo $TERM
+:Async <m=1|env=1> echo $TERM
 
 " 编译：Make 没有专门命令，Async 就是最直接的替代
 :Async make -j8
@@ -575,7 +575,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 - `fil=all`：stderr + stdout 在同一层（stderr 先）；
 - `fil=asp`：stdout 和 stderr 各一层；
 - `fil=out` / `err`：只要其中一种；
-- `fil=none`：不填 quickfix（配合 `m=0` 只看命令行）；
+- `fil=none`：不填 quickfix（配合 `m=1` 只看命令行）；
 - `o=1`：结束后自动打开 quickfix；
 - 程序名有默认配置：`grep`、`rg`、`git` 会自动设置合适的 `fmt`/`fil`/`o`，其中 `git diff --check` 还带 `%f:%l:%m`。
 
@@ -588,11 +588,11 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 #### 8.6 进度、统计与大输出
 
-- `m=1`（默认）：命令行显示 `Async-<程序名> running ... /` 的自转进度，结束后显示 `outs + errs + 耗时`。
-- `m=0`：不显示进度，直接把输出 `echo` 出来。
+- `m=0`（默认）：命令行显示 `Async-<程序名> running ... /` 的自转进度，结束后显示 `outs + errs + 耗时`。
+- `m=1`：不显示进度，直接把输出 `echo` 出来。
 - 如果一次结果超过约 **1000 行**，Async 会先填一部分，然后问你 `是否加载剩余 N 行？(yes/no)`；这是为了防止一次性 `setqflist` 卡住 UI。
 
-> 大输出建议用 `m=0` 或 `fil=none`，或者接受一次确认；也可以自己改 `.vimrc` 里的 `S_async_max_fill_first_time`。
+> 大输出建议保持默认 `m=0`（不把输出 `echo` 到 messages）或配合 `fil=none`；超过约 1000 行会给一次加载确认。也可以自己改 `.vimrc` 里的 `S_async_max_fill_first_time`。
 
 #### 8.7 查询
 
@@ -615,7 +615,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 :AsyncStop --all --stop-way=kill
 ```
 
-- `--key` 是**完整的 Async 参数原串**（包括 `<m=0>` 之类），建议用引号；
+- `--key` 是**完整的 Async 参数原串**（包括 `<m=1>` 之类），建议用引号；
 - 单引号 / 双引号都行：key 里有双引号就用单引号，反之亦然；
 - `--stop-way`：`term`（默认）、`hup`、`int`、`quit`、`kill`；
 - 找不到 key 时会打印提示，不会静默。
@@ -640,7 +640,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 - 不支持交互式命令（不会给你输入 stdin 的窗口）；`env=1` 不是交互。
 - 同一个命令字符串在运行期间不能重复启动；用 `AsyncQuery` 看 id，或 `AsyncStop` 停掉再跑。
 - key 是原串，`AsyncStop --key=...` 注意引号。
-- 大量输出不要用默认 `fil=all` + `m=1` 一股脑灌 qf；会触发确认。
+- 大量输出不要用 `m=1` 把所有输出 `echo` 到 messages；默认 `m=0` 只显示进度、输出进 quickfix，超过约 1000 行会触发一次加载确认。
 
 ---
 

@@ -620,7 +620,7 @@ var S_async_max_fill_first_time: number = 1000
 #     fil: '',      "填充类型，none/all/asp/out/err
 #     env: '',      "是否继承vim终端env，模拟tty
 #     o: '',        "命令结束后是否打开quickfix
-#     m: ''         "是否显示过程和状态信息, 如果m=0, out/err会被打印
+#     m: ''         "命令行打印out/err, 过程和状态信息隐藏
 #     ts: '',       "命令执行起始时间
 #     te: '',       "命令执行结束时间
 #     nouts: 0,     "命令结果out数
@@ -694,10 +694,10 @@ def AsyncHelp()
     var helps = []
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
-    add(helps, '    <options>: default is <m=1|o=0|env=0|fil=all|len=0|fmt=>')
-    add(helps, '        m  : print job working message for 1 and 0 will only print stdout/stderr')
-    add(helps, '             if you want to run a simple command let "m=0" is very useful')
-    add(helps, '             examples: "Async <m=0> ls -lh .vimrc" you will see the result in command line directly')
+    add(helps, '    <options>: default is <m=0|o=0|env=0|fil=all|len=0|fmt=>')
+    add(helps, '        m  : print job working message for 0 and 1 will only print stdout/stderr')
+    add(helps, '             if you want to run a simple command let "m=1" is very useful')
+    add(helps, '             examples: "Async <m=1> ls -lh .vimrc" you will see the result in command line directly')
     add(helps, '        o  : auto open quickfix window after job done for 1')
     add(helps, '        fil: what to set to quickfix.')
     add(helps, '             none: nothing to set to quickfix.')
@@ -714,7 +714,7 @@ def AsyncHelp()
     add(helps, '             note that each command result will put to a new quickfix, so use "colder" to checkout them.')
     add(helps, '        fmt: errformat for quickfix')
     add(helps, '        env: inherit terminal environment for 1')
-    add(helps, '             examples: "Async <m=0|env=1> echo $TERM"')
+    add(helps, '             examples: "Async <m=1|env=1> echo $TERM"')
 
     call setqflist([], ' ', {
         title: "Async help",
@@ -779,7 +779,7 @@ def Async(args: string, subcmd: string)
 enddef
 
 def AsyncComplete(ArgLead: string, CmdLine: string, CursorPos: number): list<string>
-    var options = ['<m=0>', '<o=1>', '<m=0|env=1>', '<o=1|env=1>', '<len=', '<fil=', '<fmt=']
+    var options = ['<m=1>', '<o=1>', '<m=1|env=1>', '<o=1|env=1>', '<len=', '<fil=', '<fmt=']
     return filter(options, (_, v) => stridx(v, ArgLead) == 0)
 enddef
 
@@ -813,7 +813,7 @@ enddef
 # ==========async的启动========== {{{
 # 启动一个timer
 def StartAsyncTimer(key: string, tms: number)
-    if GetCurrSubjob(key).m == '1'
+    if GetCurrSubjob(key).m == '0'
         echo "Async-" .. GetCurrSubjobProgram(key) .. " running ... |"
     endif
 
@@ -908,8 +908,8 @@ def OnJobOut(key: string, ch: channel, msg: string)
     subjob.nouts = len(S_async_jobs[key].outs)
 
     # 如果out不会填充到quickfix，就打印它
-    # 如果m=0也打印，因为过程信息没有了
-    if subjob.m == '0' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
+    # 如果m=1也打印，因为过程信息没有了
+    if subjob.m == '1' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
         # echom GetCurrSubjobProgram(key) .. ": " .. msg
         echom msg
     endif
@@ -925,8 +925,8 @@ def OnJobErr(key: string, ch: channel, msg: string)
     subjob.nerrs = len(S_async_jobs[key].errs)
 
     # 如果err不会填充到quickfix，就打印它
-    # 如果m=0也打印，因为过程信息没有了
-    if subjob.m == '0' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
+    # 如果m=1也打印，因为过程信息没有了
+    if subjob.m == '1' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
         # echom GetCurrSubjobProgram(key) .. ": " .. msg
         echom msg
     endif
@@ -1001,7 +1001,7 @@ def AsyncJobFinish(key: string)
         curr_subjob.te = time
 
         # 启动一个新的job执行后续任务
-        if curr_subjob.m == '1'
+        if curr_subjob.m == '0'
             echo "Async-" .. GetCurrSubjobProgram(key) .. " running ... |"
         endif
         var subjob_id = job.subjob_id + 1
@@ -1012,7 +1012,7 @@ enddef
 def AsyncJobDone(key: string, code: number)
     var subjob = GetCurrSubjob(key)
 
-    if subjob.m == '1'
+    if subjob.m == '0'
         echom "Async-" .. GetCurrSubjobProgram(key) .. " finish(" .. string(code) .. "). Processing data ..."
     endif
 
@@ -1024,7 +1024,7 @@ def AsyncJobDone(key: string, code: number)
     var ts_list = eval(subjob.ts)
     var time = printf('%.1f', reltimefloat(reltime(ts_list)))
 
-    if subjob.m == '1'
+    if subjob.m == '0'
         echom "Async-" .. GetCurrSubjobProgram(key) .. finish_type .. num.n_outs .. " outs + " .. num.n_errs .. ' errs | ' .. time .. 's'
     endif
 enddef
@@ -1290,6 +1290,7 @@ def AsyncHighlight()
     endif
 enddef
 
+# ==========git highlight========== {{{
 def AsyncHighlight_git(cmd: string)
     if cmd !~# '^Async git \%(diff\|log\|show\|status\|branch\)\%(\s\|$\)'
         return
@@ -1501,6 +1502,7 @@ def AsyncHighlight_git(cmd: string)
         prefix .. '\d\+ files\? changed.*'))
 enddef
 # }}}
+# }}}
 
 # ==========timer tick进度状态========== {{{
 def UpdateTickCtr()
@@ -1605,7 +1607,7 @@ def AsyncTick(key: string, timer: number)
     S_async_tick_ctr.index = (S_async_tick_ctr.index + 1) % len(chars)
     # 在timer的回调中，echo后面不要有任何代码，否则光标会闪烁!!!
 
-    if GetCurrSubjob(key).m == '1'
+    if GetCurrSubjob(key).m == '0'
         echo 'Async-' .. GetCurrSubjobProgram(key) .. ' running ... ' .. chars[S_async_tick_ctr.index]
     endif
 enddef
@@ -1792,7 +1794,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         fil: 'all',
         env: '',
         o: '0',
-        m: '1',
+        m: '0',
         ts: '',
         te: '',
         nouts: 0,
@@ -1814,7 +1816,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
             default_job.fmt = '%f:%l:%m'
         endif
         if cmd ==# 'git --version'
-            default_job.m = last ? '0' : default_job.m
+            default_job.m = last ? '1' : default_job.m
         else
             default_job.o = last ? '1' : default_job.o
         endif
