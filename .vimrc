@@ -812,7 +812,7 @@ def Async(args: string, subcmd: string)
 enddef
 
 def AsyncComplete(ArgLead: string, CmdLine: string, CursorPos: number): list<string>
-    var options = ['<m=1>', '<o=1>', '<m=1|env=1>', '<o=1|env=1>', '<len=', '<fil=', '<fmt=']
+    var options = ['<m=1>', '<o=1>', '<o=1|mod=raw|fol=1|bat=-1>', '<m=1|env=1>', '<o=1|env=1>', '<len=', '<fil=', '<fmt=']
     return filter(options, (_, v) => stridx(v, ArgLead) == 0)
 enddef
 
