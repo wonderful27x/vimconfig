@@ -619,7 +619,7 @@ var S_async_max_fill_first_time: number = 1000
 #     fmt: '',      "输出格式
 #     fil: '',      "填充类型，none/all/asp/out/err
 #     env: '',      "是否继承vim终端env，模拟tty
-#     mode: 'nl',   "输出读取模式 nl/raw
+#     mod: 'nl',    "输出读取模式 nl/raw
 #     o: '',        "命令结束后是否打开quickfix
 #     m: ''         "命令行打印out/err, 过程和状态信息隐藏
 #     nr: '',       "输出再按\r切分
@@ -699,7 +699,7 @@ def AsyncHelp()
     var helps = []
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
-    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mode=nl>')
+    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl>')
     add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr (default: 2)')
     add(helps, '             0: show working message and job stats only')
     add(helps, '             1: hide working message, print stdout/stderr directly')
@@ -723,7 +723,7 @@ def AsyncHelp()
     add(helps, '        fmt: errformat for quickfix')
     add(helps, '        env: inherit terminal environment for 1')
     add(helps, '             examples: "Async <m=1|env=1> echo $TERM"')
-    add(helps, '        mode: output read mode nl/raw; nl splits lines, raw receives chunks directly')
+    add(helps, '        mod: output read mode nl/raw; nl splits lines, raw receives chunks directly')
     add(helps, '             raw is useful for \r progress; git commands with --progress default to raw')
 
     call setqflist([], ' ', {
@@ -862,12 +862,12 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     curr_subjob.ts = string(reltime())
 
     # 异步任务
-    # mode: nl 按换行符切分输出，raw 直接接收输出 chunk，适合使用\r刷新的进度命令
+    # mod: nl 按换行符切分输出，raw 直接接收输出 chunk，适合使用\r刷新的进度命令
     # raw 模式下 chunk 可能在一行中间断开，由 OnJobOut/OnJobErr 自己拼行
     # out_cb : 标准输出回调
     # err_cb : 标准错误回调
     # exit_cb: 进程退出回调
-    var job_out_mode = curr_subjob.mode ==# 'raw' ? 'raw' : 'nl'
+    var job_out_mode = curr_subjob.mod ==# 'raw' ? 'raw' : 'nl'
     var async_job: any = v:null
     if curr_subjob.env == '1'
         # echom "has env: " .. curr_subjob.env
@@ -1051,7 +1051,7 @@ def OnJobOut(key: string, ch: channel, msg: string)
     if !has_key(S_async_jobs, key) | return | endif
 
     var subjob = GetCurrSubjob(key)
-    if subjob.mode ==# 'raw'
+    if subjob.mod ==# 'raw'
         # raw模式收到的chunk可能不完整，先拼行再处理
         var res = ExtractRawOutput(key, 'out', subjob.nr, msg)
         call AppendAsyncOutput(key, 'out', res.msgs)
@@ -1070,7 +1070,7 @@ def OnJobErr(key: string, ch: channel, msg: string)
     if !has_key(S_async_jobs, key) | return | endif
 
     var subjob = GetCurrSubjob(key)
-    if subjob.mode ==# 'raw'
+    if subjob.mod ==# 'raw'
         # raw模式收到的chunk可能不完整，先拼行再处理
         var res = ExtractRawOutput(key, 'err', subjob.nr, msg)
         call AppendAsyncOutput(key, 'err', res.msgs)
@@ -1090,7 +1090,7 @@ def OnJobClose(key: string, ch: channel)
     # echom "!!!OnJobClose"
     # LogEvent('CLOSE')
     if !has_key(S_async_jobs, key) | return | endif
-    if GetCurrSubjob(key).mode ==# 'raw'
+    if GetCurrSubjob(key).mod ==# 'raw'
         # close前先把raw缓冲里没换行的尾巴刷出来，避免丢最后一段输出
         call FlushRawOutput(key, 'out')
         call FlushRawOutput(key, 'err')
@@ -1958,7 +1958,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         fmt: '',
         fil: 'all',
         env: '',
-        mode: 'nl',
+        mod: 'nl',
         o: '0',
         m: '2',
         nr: '1',
@@ -1984,7 +1984,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         endif
         if cmd =~# '--progress'
             default_job.m = '2'
-            default_job.mode = 'raw'
+            default_job.mod = 'raw'
         endif
         if cmd ==# 'git --version'
             default_job.m = last ? '1' : default_job.m
@@ -2031,10 +2031,10 @@ def ParseAsyncArgs(args: string, subcmd: string): list<dict<any>>
         if !empty(cmd_ctr.env)
             subjob.env = cmd_ctr.env
         endif
-        if !empty(cmd_ctr.mode)
-            subjob.mode = cmd_ctr.mode
-            if cmd_ctr.mode !=# 'nl' && cmd_ctr.mode !=# 'raw'
-                echom "Warning: only support mode=[nl/raw], but is " .. subjob.mode
+        if !empty(cmd_ctr.mod)
+            subjob.mod = cmd_ctr.mod
+            if cmd_ctr.mod !=# 'nl' && cmd_ctr.mod !=# 'raw'
+                echom "Warning: only support mod=[nl/raw], but is " .. subjob.mod
             endif
         endif
         if !empty(cmd_ctr.o)
@@ -2056,7 +2056,7 @@ enddef
 
 # 从<...|...>中解析出fmt、o等参数
 def GetCtrFromPrecmd(pre_cmd: string): any
-    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'mode': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
+    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'mod': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
 
     if pre_cmd !~# '^<.*>$'
         return cmd_ctr
@@ -2072,8 +2072,8 @@ def GetCtrFromPrecmd(pre_cmd: string): any
             cmd_ctr.fil = strpart(field, strlen('fil='))
         elseif field =~# '^env='
             cmd_ctr.env = strpart(field, strlen('env='))
-        elseif field =~# '^mode='
-            cmd_ctr.mode = strpart(field, strlen('mode='))
+        elseif field =~# '^mod='
+            cmd_ctr.mod = strpart(field, strlen('mod='))
         elseif field =~# '^o='
             cmd_ctr.o = strpart(field, strlen('o='))
         elseif field =~# '^m='
