@@ -620,6 +620,7 @@ var S_async_batch_size: number = 500
 #     fmt: '',      "输出格式
 #     fil: '',      "填充类型，none/all/asp/out/err
 #     bat: '',      "分批填充控制
+#     fol: '0',     "填充后quickfix滚到最后一项 0/1
 #     env: '',      "是否继承vim终端env，模拟tty
 #     mod: 'nl',    "输出读取模式 nl/raw
 #     o: '',        "命令结束后是否打开quickfix
@@ -706,7 +707,7 @@ def AsyncHelp()
     var helps = []
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
-    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl|bat=0>')
+    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl|bat=0|fol=0>')
     add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr (default: 2)')
     add(helps, '             0: show working message and job stats only')
     add(helps, '             1: hide working message, print stdout/stderr directly')
@@ -736,6 +737,9 @@ def AsyncHelp()
     add(helps, '             -1 uses default batch size (500), max is S_async_max_fill_first_time')
     add(helps, '             supported fil: err/out/all; not support fil=asp or multi jobs')
     add(helps, '             examples: "Async <o=1|bat=500> rg --vimgrep -H -n TODO ."')
+    add(helps, '        fol: auto scroll quickfix to bottom on fill for 1 (default: 0)')
+    add(helps, '             only follows when the quickfix cursor is on the last line')
+    add(helps, '             git commands with --progress enable bat and fol by default')
 
     call setqflist([], ' ', {
         title: "Async help",
@@ -1253,6 +1257,51 @@ def SetQuickfixList(title: string, lines: list<string>, format: string, action: 
     endif
 enddef
 
+# 填充前判断是否需要跟随quickfix底部
+# - fol != 1: 不跟随
+# - quickfix窗口未打开: 允许跟随（如果 o=1，本次填充会打开窗口并直接滚到底部）
+# - quickfix窗口已打开: 只有光标位于最后一行时才跟随；
+#   用户把光标往上移动到旧结果时不跟随，避免每次填充都被强行拉回底部
+def ShouldFollowQuickfixBottom(key: string): bool
+    var subjob = GetCurrSubjob(key)
+    if get(subjob, 'fol', '0') !=# '1'
+        return false
+    endif
+
+    var qfwin = getqflist({'winid': 0}).winid
+    if qfwin == 0
+        return true
+    endif
+
+    var qfsize = getqflist({'size': 0}).size
+    if qfsize == 0
+        return true
+    endif
+
+    var qfbuf = winbufnr(qfwin)
+    var qflines = getbufinfo(qfbuf)[0].linecount
+    # 用quickfix窗口里的光标位置判断，而不是视口是否覆盖到底部：
+    # list很短、整屏都能显示完时，光标移到第一行但仍能看到最后一行，
+    # 用视口判断会误以为用户还在底部。
+    # 注意 getqflist({'idx': 0}).idx 在qf窗口内移动光标时不会更新，所以不能用它。
+    return getcurpos(qfwin)[1] >= qflines
+enddef
+
+# 填充后把quickfix窗口滚到最后一项
+# 只有 should_follow 为 true 时才移动当前项，避免打断用户向上查看旧结果
+def FollowQuickfixBottom(key: string, should_follow: bool)
+    if !should_follow
+        return
+    endif
+    if getqflist({'winid': 0}).winid == 0
+        return
+    endif
+    var size = getqflist({'size': 0}).size
+    if size > 0
+        setqflist([], 'a', {'idx': size})
+    endif
+enddef
+
 def AsyncDataProcessRest(key: string, outs: list<string>, errs: list<string>): any
     var subjob = GetCurrSubjob(key)
     var filled_outs = 0
@@ -1410,6 +1459,9 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
 
     var subjob = GetCurrSubjob(key)
 
+    # 填充前先记录用户是否正在底部查看，填充后再决定是否滚到最后一项
+    var follow_bottom = ShouldFollowQuickfixBottom(key)
+
     var max_fill: number = S_async_max_fill_first_time
     if empty(subjob.fmt)
         # 如果没有指定格式设置为最大值，即首次全部填充，因为速度是很快的
@@ -1561,6 +1613,10 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
         #     var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
         #     call AsyncDataProcessRest(key, outs_sub_list, errs_sub_list)
         # endif
+    endif
+
+    if filled
+        FollowQuickfixBottom(key, follow_bottom)
     endif
 
     return {'n_outs': filled_outs, 'n_errs': filled_errs}
@@ -2162,6 +2218,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         fmt: '',
         fil: 'all',
         bat: '0',
+        fol: '0',
         env: '',
         mod: 'nl',
         o: '0',
@@ -2190,6 +2247,8 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         if cmd =~# '--progress'
             default_job.m = '2'
             default_job.mod = 'raw'
+            default_job.bat = '-1'
+            default_job.fol = '1'
         endif
         if cmd ==# 'git --version'
             default_job.m = last ? '1' : default_job.m
@@ -2254,6 +2313,12 @@ def ParseAsyncArgs(args: string, subcmd: string): list<dict<any>>
         if !empty(cmd_ctr.bat)
             subjob.bat = cmd_ctr.bat
         endif
+        if !empty(cmd_ctr.fol)
+            subjob.fol = cmd_ctr.fol
+            if cmd_ctr.fol !=# '0' && cmd_ctr.fol !=# '1'
+                echom "Warning: only support fol=[0/1], but is " .. subjob.fol
+            endif
+        endif
 
         # 分批填充size约束
         if subjob.bat == '-1'
@@ -2272,7 +2337,7 @@ enddef
 
 # 从<...|...>中解析出fmt、o等参数
 def GetCtrFromPrecmd(pre_cmd: string): any
-    var cmd_ctr = {'fmt': '', 'fil': '', 'bat': '', 'env': '', 'mod': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
+    var cmd_ctr = {'fmt': '', 'fil': '', 'bat': '', 'fol': '', 'env': '', 'mod': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
 
     if pre_cmd !~# '^<.*>$'
         return cmd_ctr
@@ -2288,6 +2353,8 @@ def GetCtrFromPrecmd(pre_cmd: string): any
             cmd_ctr.fil = strpart(field, strlen('fil='))
         elseif field =~# '^bat='
             cmd_ctr.bat = strpart(field, strlen('bat='))
+        elseif field =~# '^fol='
+            cmd_ctr.fol = strpart(field, strlen('fol='))
         elseif field =~# '^env='
             cmd_ctr.env = strpart(field, strlen('env='))
         elseif field =~# '^mod='
