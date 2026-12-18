@@ -609,7 +609,8 @@ var S_async_tick_ctr = {
 var S_async_job_id = -1
 var S_async_jobs = {}
 var S_async_max_fill_first_time: number = 1000
-# var S_async_max_fill_first_time: number = (1 << 62) - 1 + (1 << 62)
+# 特别注意：batch_size是分批填充数，千万不可以大于max_fill
+var S_async_batch_size: number = 500
 
 # " 子任务
 # S_subjob = {
@@ -618,6 +619,7 @@ var S_async_max_fill_first_time: number = 1000
 #     len: '',      "cmd的长度
 #     fmt: '',      "输出格式
 #     fil: '',      "填充类型，none/all/asp/out/err
+#     bat: '',      "分批填充控制
 #     env: '',      "是否继承vim终端env，模拟tty
 #     mod: 'nl',    "输出读取模式 nl/raw
 #     o: '',        "命令结束后是否打开quickfix
@@ -636,23 +638,26 @@ var S_async_max_fill_first_time: number = 1000
 # " 注意id不会变，id是和AsyncJob绑定的，即一个AsyncJob + id + subjobs
 # " 这样做是因为，有的工作可能需要多条命令才能完成，且这些命令有先后顺序
 # S_async_jobs[key] = {
-#     id: -1,             "job id, 每个AsyncJob对应一个id，从0开始增长
-#     job: v:null,        "job对象, 真正执行外部命令的对象
-#     timer: -1,          "计时器, 用于更新进度等信息
-#     state: 'uninit',    "状态, 分为uninit/running/stopping/done/xdone, 用于时序控制
-#     outs: [],           "标准输出
-#     errs: [],           "错误输出
-#     nouts: 0,           "标准输出计数
-#     nerrs: 0,           "错误输出计数
-#     last_output: '',    "最后一条输出(m=2时显示)
-#     out_buf: '',        "raw模式下stdout未完结的缓冲
-#     err_buf: '',        "raw模式下stderr未完结的缓冲
-#     prog_idx: 0,        "进度索引
-#     subjobs: [],        "子任务列表
-#     subjob_id: 0,       "当前子任务索引
-#     exit_code: 0,       "exit code
-#     exit_done: v:false, "exit_cb回调完成
-#     close_done: v:false "close_cb回调完成
+#     id: -1,              "job id, 每个AsyncJob对应一个id，从0开始增长
+#     job: v:null,         "job对象, 真正执行外部命令的对象
+#     timer: -1,           "计时器, 用于更新进度等信息
+#     timer2: -1,          "计时器, 用于quickfix分批填充
+#     state: 'uninit',     "状态, 分为uninit/running/stopping/done/xdone, 用于时序控制
+#     outs: [],            "标准输出
+#     errs: [],            "错误输出
+#     nouts: 0,            "标准输出计数
+#     nerrs: 0,            "错误输出计数
+#     last_output: '',     "最后一条输出(m=2时显示)
+#     out_buf: '',         "raw模式下stdout未完结的缓冲
+#     err_buf: '',         "raw模式下stderr未完结的缓冲
+#     prog_idx: 0,         "进度索引
+#     subjobs: [],         "子任务列表
+#     subjob_id: 0,        "当前子任务索引
+#     qfx_filled: v:false, "quickfix填充过一次
+#     qfx_opened: v:false, "quickfix打开了
+#     exit_code: 0,        "exit code
+#     exit_done: v:false,  "exit_cb回调完成
+#     close_done: v:false  "close_cb回调完成
 # }
 
 # Async异步命令，可以执行任意外部命令
@@ -701,7 +706,7 @@ def AsyncHelp()
     var helps = []
     add(helps, 'Async <options> cmd1 [args] | <options> cmd2 [args] | ...')
     add(helps, '    cmd      : can be any external program that does not run at interaction mode')
-    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl>')
+    add(helps, '    <options>: default is <m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl|bat=0>')
     add(helps, '        m  : 0/2 print job working message; 1 only prints stdout/stderr (default: 2)')
     add(helps, '             0: show working message and job stats only')
     add(helps, '             1: hide working message, print stdout/stderr directly')
@@ -727,6 +732,10 @@ def AsyncHelp()
     add(helps, '             examples: "Async <m=1|env=1> echo $TERM"')
     add(helps, '        mod: output read mode nl/raw; nl splits lines, raw receives chunks directly')
     add(helps, '             raw is useful for \r progress; git commands with --progress default to raw')
+    add(helps, '        bat: batch fill quickfix lines; 0 disables it (default: 0)')
+    add(helps, '             -1 uses default batch size (500), max is S_async_max_fill_first_time')
+    add(helps, '             supported fil: err/out/all; not support fil=asp or multi jobs')
+    add(helps, '             examples: "Async <o=1|bat=500> rg --vimgrep -H -n TODO ."')
 
     call setqflist([], ' ', {
         title: "Async help",
@@ -771,6 +780,7 @@ def Async(args: string, subcmd: string)
         id: job_id,
         job: v:null,
         timer: -1,
+        timer2: -1,
         state: 'uninit',
         outs: [],
         errs: [],
@@ -782,6 +792,8 @@ def Async(args: string, subcmd: string)
         prog_idx: 0,
         subjobs: subjobs,
         subjob_id: 0,
+        qfx_filled: v:false,
+        qfx_opened: v:false,
         exit_code: 0,
         exit_done: v:false,
         close_done: v:false
@@ -839,8 +851,16 @@ def StartAsyncTimer(key: string, tms: number)
         function('AsyncTick', [key]),
         {repeat: -1}
         )
-
     S_async_jobs[key].timer = timer
+
+    # *8是为了让AsyncTick的进度标能旋转2圈，避免填充quickfix耗时导致卡顿
+    # AsyncTick的旋转图标是四个一循环
+    var timer2 = timer_start(
+        tms * 8,
+        function('AsyncTickFillQuickfixWithBatch', [key]),
+        {repeat: -1}
+        )
+    S_async_jobs[key].timer2 = timer2
 enddef
 
 # 启动一个子任务
@@ -850,6 +870,8 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     S_async_jobs[key].exit_code = 0
     S_async_jobs[key].exit_done = v:false
     S_async_jobs[key].close_done = v:false
+    S_async_jobs[key].qfx_filled = v:false
+    S_async_jobs[key].qfx_opened = v:false
     S_async_jobs[key].state = 'uninit'
     S_async_jobs[key].outs = []
     S_async_jobs[key].errs = []
@@ -1140,11 +1162,23 @@ def AsyncJobFinish(key: string)
     var curr_subjob = GetCurrSubjob(key)
 
     try
-        # 如果是最后一个subjob或发送了stopping信号才停止timer
         if IsLastSubJob(key) || job.state ==# 'stopping'
+            # 如果是最后一个subjob或发送了stopping信号才停止timer
             var timer = get(job, 'timer', -1)
             call StopTimer(timer, 'term')
             job.timer = -1
+
+            var timer2 = get(job, 'timer2', -1)
+            call StopTimer(timer2, 'term')
+            job.timer2 = -1
+        else
+            # 否则暂停timer2，等下一个子任务启动再继续
+            # 防止在有input输入等暂停操作时分批填充仍在运行
+            # 从而打乱暂停前后的时序完整性
+            var timer2 = get(job, 'timer2', -1)
+            if timer2 != -1
+                timer_pause(timer2, 1)
+            endif
         endif
 
         # 执行后期处理任务
@@ -1170,6 +1204,12 @@ def AsyncJobFinish(key: string)
         endif
         var subjob_id = job.subjob_id + 1
         call StartAsyncSubjob(key, subjob_id)
+
+        # 下一个 subjob 已经启动，恢复 timer2
+        var timer2 = get(job, 'timer2', -1)
+        if timer2 != -1
+            timer_pause(timer2, 0)
+        endif
     endtry
 enddef
 
@@ -1286,6 +1326,85 @@ def AsyncOutputProcess(key: string, code: number): any
     return AsyncDataProcess(key, outs, errs, code)
 enddef
 
+# 分batch填充
+def AsyncOutputProcessBatch(key: string, code: number): any
+    var subjob = GetCurrSubjob(key)
+
+    if subjob.fil ==? 'none' || subjob.bat == '0'
+        return {'n_outs': 0, 'n_errs': 0}
+    endif
+
+    # 如果当前有多个job，分批填充也会出问题
+    if len(S_async_jobs) > 1
+        echom 'Warning: Use batch fill while has multi jobs!'
+        StopAsyncJobWithKey(key, 'term')
+        return {'n_outs': 0, 'n_errs': 0}
+    endif
+
+    # 如果out/err分窗口填充也不支持
+    if subjob.fil ==? 'asp'
+        echom 'Warning: Use batch fill while has <fil=asp>!'
+        StopAsyncJobWithKey(key, 'term')
+        return {'n_outs': 0, 'n_errs': 0}
+    endif
+
+    # 分批填充在o=1时才有意义
+    # if subjob.o != '1'
+    #     echom 'Warning: Use batch fill while <o!=1>!'
+    #     StopAsyncJobWithKey(key, 'term')
+    #     return {'n_outs': 0, 'n_errs': 0}
+    # endif
+
+    var errs = []
+    var outs = []
+    # 从output中取一个batch的数据，errs + outs <= batch
+    if subjob.fil ==? 'err'
+        # 从errs取batch
+        var n = str2nr(subjob.bat)
+        n = min([max([n, 0]), len(S_async_jobs[key].errs)])
+        errs = n > 0 ? remove(S_async_jobs[key].errs, 0, n - 1) : []
+    elseif subjob.fil ==? 'out'
+        # 从outs取batch
+        var n = str2nr(subjob.bat)
+        n = min([max([n, 0]), len(S_async_jobs[key].outs)])
+        outs = n > 0 ? remove(S_async_jobs[key].outs, 0, n - 1) : []
+    elseif subjob.fil ==? 'all'
+        # 从errs取batch
+        var n = str2nr(subjob.bat)
+        n = min([max([n, 0]), len(S_async_jobs[key].errs)])
+        errs = n > 0 ? remove(S_async_jobs[key].errs, 0, n - 1) : []
+        # ---------------------------------------
+        # 从outs取剩余
+        n = str2nr(subjob.bat) - len(errs)
+        n = min([max([n, 0]), len(S_async_jobs[key].outs)])
+        outs = n > 0 ? remove(S_async_jobs[key].outs, 0, n - 1) : []
+    endif
+
+    var nfe = len(errs)
+    var nfo = len(outs)
+    if !empty(subjob.fmt)
+        # 如果指定了具体格式, 过滤空项
+        # 注意filter会原地修改list内容，如果希望保留用copy
+        errs = filter(errs, '!empty(v:val)')
+        outs = filter(outs, '!empty(v:val)')
+
+        nfe -= len(errs)
+        nfo -= len(outs)
+        if nfe > 0
+            echom 'Filter ' .. nfe .. ' blank lines of errs.'
+        endif
+        if nfo > 0
+            echom 'Filter ' .. nfo .. ' blank lines of outs.'
+        endif
+    endif
+
+    if empty(outs) && empty(errs)
+        return {'n_outs': 0, 'n_errs': 0}
+    endif
+
+    return AsyncDataProcess(key, outs, errs, code)
+enddef
+
 def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: number): any
     # var ts = reltime()
 
@@ -1314,10 +1433,11 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
     var filled_errs = 0
 
     var filled = v:false
+    var act = S_async_jobs[key].qfx_filled ? 'a' : ' '
     if subjob.fil ==? 'err' && !empty(errs)
         errs_fill_len = len(errs) > max_fill ? max_fill / 2 : len(errs)
         var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
-        call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+        call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, act)
         filled_errs = len(errs_sub_list)
         # 计算下次的
         filled_len = errs_fill_len
@@ -1328,7 +1448,7 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
     elseif subjob.fil ==? 'out' && !empty(outs)
         outs_fill_len = len(outs) > max_fill ? max_fill / 2 : len(outs)
         var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
-        call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, ' ')
+        call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, act)
         filled_outs = len(outs_sub_list)
         # 计算下次的
         filled_len = outs_fill_len
@@ -1341,7 +1461,7 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
             # 这种情况二者之和只能是最大的一半
             errs_fill_len = len(errs) > max_fill / 2 ? max_fill / 2 : len(errs)
             var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
-            call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+            call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, act)
             filled_errs = len(errs_sub_list)
             # outs补充那一半剩下的部分
             outs_fill_len = max_fill / 2 - errs_fill_len
@@ -1358,7 +1478,7 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
             outs_fill_len = len(outs) - outs_bg
         else
             # 这种情况说明二者全部填完
-            call SetQuickfixList(subjob.cmd, errs, subjob.fmt, ' ')
+            call SetQuickfixList(subjob.cmd, errs, subjob.fmt, act)
             call SetQuickfixList(subjob.cmd, outs, subjob.fmt, 'a')
             filled_errs = len(errs)
             filled_outs = len(outs)
@@ -1371,7 +1491,7 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
             outs_fill_len = len(outs) > max_fill / 2 ? max_fill / 2 : len(outs)
             var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
             if outs_fill_len > 0
-                call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, ' ')
+                call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, act)
                 filled_outs = len(outs_sub_list)
             endif
 
@@ -1381,7 +1501,7 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
             var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
             # 如果本次errs需要填，或者outs恰好填完errs下次还需要填
             if errs_fill_len > 0 || (len(outs) - outs_fill_len == 0 && len(errs) > 0)
-                call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+                call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, act)
                 filled_errs = len(errs_sub_list)
             endif
 
@@ -1394,11 +1514,11 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
         else
             # 这种情况说明二者全部填完
             if !empty(outs)
-                call SetQuickfixList(subjob.cmd, outs, subjob.fmt, ' ')
+                call SetQuickfixList(subjob.cmd, outs, subjob.fmt, act)
                 filled_outs = len(outs)
             endif
             if !empty(errs)
-                call SetQuickfixList(subjob.cmd, errs, subjob.fmt, ' ')
+                call SetQuickfixList(subjob.cmd, errs, subjob.fmt, act)
                 filled_errs = len(errs)
             endif
             filled_len = len(errs) + len(outs)
@@ -1408,12 +1528,15 @@ def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: 
         endif
     endif
 
+    S_async_jobs[key].qfx_filled = filled ? v:true : S_async_jobs[key].qfx_filled
+
     # var te = printf('%.1f', reltimefloat(reltime(ts)))
     # echom "AsyncDataProcess cost: " .. te .. 's'
 
     # 打开窗口
-    if subjob.o == '1'  && filled
+    if subjob.o == '1'  && filled && !S_async_jobs[key].qfx_opened
         botright copen
+        S_async_jobs[key].qfx_opened = v:true
     endif
 
     if outs_fill_len > 0 || errs_fill_len > 0
@@ -1739,6 +1862,28 @@ def PauseAsyncTick(timems: number)
     S_async_tick_ctr.start_time = string(reltime())
 enddef
 
+def AsyncTickFillQuickfixWithBatch(key: string, timer: number)
+    if !has_key(S_async_jobs, key)
+        return
+    endif
+
+    # mode() ==# 'c' 表示正在命令行模式
+    # 或者 getcmdline() 非空表示已经在输入内容
+    if mode() ==# 'c' || !empty(getcmdline())
+        return
+    endif
+
+    # 暂停控制
+    if S_async_tick_ctr.timeout > 0
+        return
+    endif
+
+    # 如果指定了分批填充
+    if GetCurrSubjob(key).bat != '0'
+        AsyncOutputProcessBatch(key, 0)
+    endif
+enddef
+
 def AsyncTick(key: string, timer: number)
     # stop and remove后可能仍然收到回调
     if !has_key(S_async_jobs, key)
@@ -1880,6 +2025,10 @@ def StopAsyncJob(async_job: any, stop_way: string)
     call StopTimer(timer, stop_way)
     async_job.timer = -1
 
+    var timer2 = get(async_job, 'timer2', -1)
+    call StopTimer(timer2, stop_way)
+    async_job.timer2 = -1
+
     # 停止job
     var job = get(async_job, 'job', v:null)
     call StopJob(job, stop_way)
@@ -2012,6 +2161,7 @@ def GetDefaultSubJob(cmd: string, last: bool): dict<any>
         len: string(strchars(cmd)),
         fmt: '',
         fil: 'all',
+        bat: '0',
         env: '',
         mod: 'nl',
         o: '0',
@@ -2101,6 +2251,17 @@ def ParseAsyncArgs(args: string, subcmd: string): list<dict<any>>
         if !empty(cmd_ctr.nr)
             subjob.nr = cmd_ctr.nr
         endif
+        if !empty(cmd_ctr.bat)
+            subjob.bat = cmd_ctr.bat
+        endif
+
+        # 分批填充size约束
+        if subjob.bat == '-1'
+            subjob.bat = string(S_async_batch_size)
+        endif
+        if str2nr(subjob.bat) > S_async_max_fill_first_time
+            subjob.bat = string(S_async_max_fill_first_time)
+        endif
 
         # 加入到列表
         call add(subjobs, subjob)
@@ -2111,7 +2272,7 @@ enddef
 
 # 从<...|...>中解析出fmt、o等参数
 def GetCtrFromPrecmd(pre_cmd: string): any
-    var cmd_ctr = {'fmt': '', 'fil': '', 'env': '', 'mod': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
+    var cmd_ctr = {'fmt': '', 'fil': '', 'bat': '', 'env': '', 'mod': '', 'o': '', 'm': '', 'nr': '', 'len': ''}
 
     if pre_cmd !~# '^<.*>$'
         return cmd_ctr
@@ -2125,6 +2286,8 @@ def GetCtrFromPrecmd(pre_cmd: string): any
             cmd_ctr.fmt = strpart(field, strlen('fmt='))
         elseif field =~# '^fil='
             cmd_ctr.fil = strpart(field, strlen('fil='))
+        elseif field =~# '^bat='
+            cmd_ctr.bat = strpart(field, strlen('bat='))
         elseif field =~# '^env='
             cmd_ctr.env = strpart(field, strlen('env='))
         elseif field =~# '^mod='

@@ -510,7 +510,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 #### 8.2 选项
 
-默认值：`<m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl>`，多个选项用 `|` 组合在 `<>` 里。
+默认值：`<m=2|o=0|env=0|fil=all|len=0|fmt=|mod=nl|bat=0>`，多个选项用 `|` 组合在 `<>` 里。
 
 | 选项 | 说明 |
 |---|---|
@@ -520,6 +520,7 @@ Visual 选中一段：\g      → 预填搜索选中文本
 | `fmt=...` | 给 quickfix 用的 errorformat，例如 `fmt=%f:%l:%m` |
 | `env=1` | 继承终端环境并用 pty 运行（给那些检查 `isatty`/`TERM` 的程序） |
 | `mod=nl/raw` | 输出读取模式：`nl` 按换行切分；`raw` 直接接收原始 chunk，适合用 `\r` 刷新的进度命令 |
+| `bat=N` | 分批填充 quickfix 的行数：`0` 关闭（默认），`-1` 使用默认批量 500；最大不超过 `S_async_max_fill_first_time`（默认 1000） |
 | `len=N` | 多命令时，指定当前命令的字符数；`len=0` 表示“当前命令里没有 `\|`，切到下一个 `\|` 为止” |
 
 > `env=1` 只负责让程序以为自己在终端里，**不提供输入通道**；需要交互请用 `:terminal`（或 asyncrun.vim）。
@@ -532,6 +533,9 @@ Visual 选中一段：\g      → 预填搜索选中文本
 
 " 搜索：结束后自动打开 quickfix
 :Async <o=1> grep -Rn "TODO" .
+
+" 大输出：边运行边分批填充 quickfix
+:Async <o=1|bat=500> rg --vimgrep -H -n "TODO" .
 
 " 看终端环境
 :Async <m=1|env=1> echo $TERM
@@ -596,6 +600,10 @@ Visual 选中一段：\g      → 预填搜索选中文本
 - `m=1`：不显示进度，直接把输出 `echo` 出来。
 - `m=2`（默认）：显示进度，并在 `running ...` 后面附带最后一条 stdout/stderr 输出。
 - `mod=raw`：实时接收原始输出，不等待换行，适合 `git clone --progress` 这类用 `\r` 刷新的进度命令；含 `--progress` 的 git 命令已默认使用 `mod=raw`。需要中间进度显示时配合 `m=2` 使用。
+- `bat=N`：开启 quickfix 分批填充。默认 `bat=0` 关闭；`bat=-1` 使用默认批量 500；每批最多 `N` 行，并会被限制不超过 `S_async_max_fill_first_time`（默认 1000）。
+  - 运行中大约每 1.6 秒（进度 timer 200ms × 8）填一批，任务结束后剩余部分照常填入；配合 `o=1` 可以看到 quickfix 在运行期间逐步增加。
+  - 目前只支持 `fil=out/err/all`；`fil=asp` 或同时运行多个 Async 任务时不支持，会给出 Warning 并停止当前任务。
+  - 例子：`:Async <o=1|bat=500> rg --vimgrep -H -n "TODO" .`
 - 如果一次结果超过约 **1000 行**，Async 会先填一部分，然后问你 `是否加载剩余 N 行？(yes/no)`；这是为了防止一次性 `setqflist` 卡住 UI。
 
 > 大输出建议保持默认 `m=2`（不把输出 `echo` 到 messages）或配合 `fil=none`；超过约 1000 行会给一次加载确认。也可以自己改 `.vimrc` 里的 `S_async_max_fill_first_time`。
