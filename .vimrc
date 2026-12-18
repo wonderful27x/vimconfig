@@ -642,6 +642,8 @@ var S_async_max_fill_first_time: number = 1000
 #     state: 'uninit',    "状态, 分为uninit/running/stopping/done/xdone, 用于时序控制
 #     outs: [],           "标准输出
 #     errs: [],           "错误输出
+#     nouts: 0,           "标准输出计数
+#     nerrs: 0,           "错误输出计数
 #     last_output: '',    "最后一条输出(m=2时显示)
 #     out_buf: '',        "raw模式下stdout未完结的缓冲
 #     err_buf: '',        "raw模式下stderr未完结的缓冲
@@ -772,6 +774,8 @@ def Async(args: string, subcmd: string)
         state: 'uninit',
         outs: [],
         errs: [],
+        nouts: 0,
+        nerrs: 0,
         last_output: '',
         out_buf: '',
         err_buf: '',
@@ -849,6 +853,8 @@ def StartAsyncSubjob(key: string, subjob_id: number)
     S_async_jobs[key].state = 'uninit'
     S_async_jobs[key].outs = []
     S_async_jobs[key].errs = []
+    S_async_jobs[key].nouts = 0
+    S_async_jobs[key].nerrs = 0
     S_async_jobs[key].last_output = ''
     S_async_jobs[key].out_buf = ''
     S_async_jobs[key].err_buf = ''
@@ -1004,8 +1010,9 @@ def AppendAsyncOutput(key: string, stream: string, msgs: list<string>)
     if stream ==# 'out'
         for part in msgs
             call add(S_async_jobs[key].outs, part)
+            S_async_jobs[key].nouts += 1
+            subjob.nouts += 1
         endfor
-        subjob.nouts = len(S_async_jobs[key].outs)
         # 如果out不会填充到quickfix，就打印它
         # 如果m=1也打印，因为过程信息没有了
         if subjob.m == '1' || (subjob.fil !=# 'out' && subjob.fil !=# 'all')
@@ -1017,8 +1024,9 @@ def AppendAsyncOutput(key: string, stream: string, msgs: list<string>)
     else
         for part in msgs
             call add(S_async_jobs[key].errs, part)
+            S_async_jobs[key].nerrs += 1
+            subjob.nerrs += 1
         endfor
-        subjob.nerrs = len(S_async_jobs[key].errs)
         # 如果err不会填充到quickfix，就打印它
         # 如果m=1也打印，因为过程信息没有了
         if subjob.m == '1' || (subjob.fil !=# 'err' && subjob.fil !=# 'all')
@@ -1175,13 +1183,13 @@ def AsyncJobDone(key: string, code: number)
     # call EchoMsg(S_async_jobs[key].outs)
     # call EchoMsg(S_async_jobs[key].errs)
 
-    var num = AsyncDataProcess(key, code)
+    AsyncOutputProcess(key, code)
     var finish_type = S_async_jobs[key].state ==# 'stopping' ? ' xdone | ' : ' done | '
     var ts_list = eval(subjob.ts)
     var time = printf('%.1f', reltimefloat(reltime(ts_list)))
 
     if subjob.m != '1'
-        echom "Async-" .. GetCurrSubjobProgram(key) .. finish_type .. num.n_outs .. " outs + " .. num.n_errs .. ' errs | ' .. time .. 's'
+        echom "Async-" .. GetCurrSubjobProgram(key) .. finish_type .. S_async_jobs[key].nouts .. " outs + " .. S_async_jobs[key].nerrs .. ' errs | ' .. time .. 's'
     endif
 enddef
 
@@ -1205,23 +1213,30 @@ def SetQuickfixList(title: string, lines: list<string>, format: string, action: 
     endif
 enddef
 
-def AsyncDataProcessRest(key: string, outs: list<string>, errs: list<string>)
+def AsyncDataProcessRest(key: string, outs: list<string>, errs: list<string>): any
     var subjob = GetCurrSubjob(key)
+    var filled_outs = 0
+    var filled_errs = 0
 
     if subjob.fil ==? 'err' && !empty(errs)
         call SetQuickfixList(subjob.cmd, errs, subjob.fmt, 'a')
+        filled_errs = len(errs)
     elseif subjob.fil ==? 'out' && !empty(outs)
         call SetQuickfixList(subjob.cmd, outs, subjob.fmt, 'a')
+        filled_outs = len(outs)
     elseif subjob.fil ==? 'all'
         if !empty(errs)
             call SetQuickfixList(subjob.cmd, errs, subjob.fmt, 'a')
+            filled_errs = len(errs)
         endif
         if !empty(outs)
             call SetQuickfixList(subjob.cmd, outs, subjob.fmt, 'a')
+            filled_outs = len(outs)
         endif
     elseif subjob.fil ==? 'asp'
         if !empty(outs)
             call SetQuickfixList(subjob.cmd, outs, subjob.fmt, 'a')
+            filled_outs = len(outs)
         endif
         if !empty(errs)
             # asp模式下outs和errs是分开的，如果outs非空，说明errs还没有填入
@@ -1230,36 +1245,62 @@ def AsyncDataProcessRest(key: string, outs: list<string>, errs: list<string>)
             else
                 call SetQuickfixList(subjob.cmd, errs, subjob.fmt, 'a')
             endif
+            filled_errs = len(errs)
         endif
     endif
+
+    return {'n_outs': filled_outs, 'n_errs': filled_errs}
 enddef
 
-def AsyncDataProcess(key: string, code: number): any
+def AsyncOutputProcess(key: string, code: number): any
+    var subjob = GetCurrSubjob(key)
+
+    if subjob.fil ==? 'none'
+        return {'n_outs': 0, 'n_errs': 0}
+    endif
+
+    var errs = []
+    var outs = []
+
+    var nfe = len(S_async_jobs[key].errs)
+    var nfo = len(S_async_jobs[key].outs)
+    if !empty(subjob.fmt)
+        # 如果指定了具体格式, 过滤空项
+        # 注意filter会原地修改list内容，如果希望保留用copy
+        errs = filter(S_async_jobs[key].errs, '!empty(v:val)')
+        outs = filter(S_async_jobs[key].outs, '!empty(v:val)')
+
+        nfe -= len(errs)
+        nfo -= len(outs)
+        if nfe > 0
+            echom 'Filter ' .. nfe .. ' blank lines of errs.'
+        endif
+        if nfo > 0
+            echom 'Filter ' .. nfo .. ' blank lines of outs.'
+        endif
+    else
+        errs = S_async_jobs[key].errs
+        outs = S_async_jobs[key].outs
+    endif
+
+    return AsyncDataProcess(key, outs, errs, code)
+enddef
+
+def AsyncDataProcess(key: string, outs: list<string>, errs: list<string>, code: number): any
     # var ts = reltime()
 
     var subjob = GetCurrSubjob(key)
 
-    var errs = []
-    var outs = []
     var max_fill: number = S_async_max_fill_first_time
-    # 如果指定了具体格式, 过滤空项
-    if !empty(subjob.fmt)
-        errs = filter(S_async_jobs[key].errs, '!empty(v:val)')
-        outs = filter(S_async_jobs[key].outs, '!empty(v:val)')
-    else
-        errs = S_async_jobs[key].errs
-        outs = S_async_jobs[key].outs
+    if empty(subjob.fmt)
         # 如果没有指定格式设置为最大值，即首次全部填充，因为速度是很快的
         max_fill = (1 << 62) - 1 + (1 << 62)
     endif
+
     # 如果当前有多个job，全部填充，防止等待用户决定加载剩余数据时
     # 后续的任务到来打乱时序，造成quickfix的混乱
     if len(S_async_jobs) > 1
         max_fill = (1 << 62) - 1 + (1 << 62)
-    endif
-
-    if subjob.fil ==? 'none'
-        return {'n_outs': len(outs), 'n_errs': len(errs)}
     endif
 
     # 如果大于最大首次填充数，第一次只填充最大的一半，剩下的让用户决定是否继续填充
@@ -1269,12 +1310,15 @@ def AsyncDataProcess(key: string, code: number): any
     var outs_bg = 0
     var errs_bg = 0
     var filled_len = 0
+    var filled_outs = 0
+    var filled_errs = 0
 
     var filled = v:false
     if subjob.fil ==? 'err' && !empty(errs)
         errs_fill_len = len(errs) > max_fill ? max_fill / 2 : len(errs)
         var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
         call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+        filled_errs = len(errs_sub_list)
         # 计算下次的
         filled_len = errs_fill_len
         errs_bg += errs_fill_len
@@ -1285,6 +1329,7 @@ def AsyncDataProcess(key: string, code: number): any
         outs_fill_len = len(outs) > max_fill ? max_fill / 2 : len(outs)
         var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
         call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, ' ')
+        filled_outs = len(outs_sub_list)
         # 计算下次的
         filled_len = outs_fill_len
         outs_bg += outs_fill_len
@@ -1297,11 +1342,13 @@ def AsyncDataProcess(key: string, code: number): any
             errs_fill_len = len(errs) > max_fill / 2 ? max_fill / 2 : len(errs)
             var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
             call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+            filled_errs = len(errs_sub_list)
             # outs补充那一半剩下的部分
             outs_fill_len = max_fill / 2 - errs_fill_len
             outs_fill_len = len(outs) < outs_fill_len ? len(outs) : outs_fill_len
             var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
             call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, 'a')
+            filled_outs = len(outs_sub_list)
 
             # 计算下次的
             filled_len = errs_fill_len + outs_fill_len
@@ -1313,6 +1360,8 @@ def AsyncDataProcess(key: string, code: number): any
             # 这种情况说明二者全部填完
             call SetQuickfixList(subjob.cmd, errs, subjob.fmt, ' ')
             call SetQuickfixList(subjob.cmd, outs, subjob.fmt, 'a')
+            filled_errs = len(errs)
+            filled_outs = len(outs)
             filled_len = len(errs) + len(outs)
         endif
         filled = v:true
@@ -1323,6 +1372,7 @@ def AsyncDataProcess(key: string, code: number): any
             var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
             if outs_fill_len > 0
                 call SetQuickfixList(subjob.cmd, outs_sub_list, subjob.fmt, ' ')
+                filled_outs = len(outs_sub_list)
             endif
 
             # errs补充那一半剩下的部分
@@ -1332,6 +1382,7 @@ def AsyncDataProcess(key: string, code: number): any
             # 如果本次errs需要填，或者outs恰好填完errs下次还需要填
             if errs_fill_len > 0 || (len(outs) - outs_fill_len == 0 && len(errs) > 0)
                 call SetQuickfixList(subjob.cmd, errs_sub_list, subjob.fmt, ' ')
+                filled_errs = len(errs_sub_list)
             endif
 
             # 计算下次的
@@ -1344,9 +1395,11 @@ def AsyncDataProcess(key: string, code: number): any
             # 这种情况说明二者全部填完
             if !empty(outs)
                 call SetQuickfixList(subjob.cmd, outs, subjob.fmt, ' ')
+                filled_outs = len(outs)
             endif
             if !empty(errs)
                 call SetQuickfixList(subjob.cmd, errs, subjob.fmt, ' ')
+                filled_errs = len(errs)
             endif
             filled_len = len(errs) + len(outs)
         endif
@@ -1373,7 +1426,9 @@ def AsyncDataProcess(key: string, code: number): any
             echom "Async-" .. split(subjob.cmd)[0] .. " data processing ..."
             var outs_sub_list = slice(outs, outs_bg, outs_bg + outs_fill_len)
             var errs_sub_list = slice(errs, errs_bg, errs_bg + errs_fill_len)
-            call AsyncDataProcessRest(key, outs_sub_list, errs_sub_list)
+            var rest = AsyncDataProcessRest(key, outs_sub_list, errs_sub_list)
+            filled_outs += rest.n_outs
+            filled_errs += rest.n_errs
         endif
 
         # var choice = confirm(msg, "&Yes\n&No", 1)
@@ -1385,7 +1440,7 @@ def AsyncDataProcess(key: string, code: number): any
         # endif
     endif
 
-    return {'n_outs': len(outs), 'n_errs': len(errs)}
+    return {'n_outs': filled_outs, 'n_errs': filled_errs}
 enddef
 
 def EchoMsg(lines: list<string>)
