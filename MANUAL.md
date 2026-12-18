@@ -37,7 +37,7 @@
 
 ### 1. 30 秒上手
 
-**你需要**：Vim 9 及以上（vim9script）、vim-plug、一个能舒服按 Ctrl 的键盘（强烈建议把 CapsLock 换成 Ctrl）。
+**你需要**：Vim 8+ 或 Neovim（传统 Vimscript，不使用 vim9script）、vim-plug、一个能舒服按 Ctrl 的键盘（强烈建议把 CapsLock 换成 Ctrl）。
 
 **三步**：
 
@@ -104,7 +104,7 @@
 
 #### 3.1 Vim 要求
 
-- **Vim 9.0+**：配置使用 `vim9script`、`def`、`var` 等 Vim9 语法，Vim 8 不行。
+- **Vim 8+ / Neovim**：本分支使用传统 Vimscript 语法，不使用 `vim9script`、`def`、`var` 等 Vim9 语法。
 - 建议 `+job`、`+timers`、`+quickfix`、`+clipboard`、`+terminal` 特性齐全（编译时 `--with-features=huge`）。
 - 官方 README 的编译命令已经够用；WSL 下记得 `libwayland-dev`，否则系统剪贴板可能不可用。
 
@@ -113,7 +113,6 @@
 ```vim
 :echo v:version
 :echo has('job') has('timers') has('clipboard')
-:echo has('vim9script')  " 1 表示支持
 ```
 
 #### 3.2 插件

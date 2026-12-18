@@ -38,11 +38,11 @@ This is a configuration of vim via `.vimrc` for most useful skills with the trad
 - [x] Translator
 - [x] [LSP](#lsp)
 - [ ] Make
-- [x] Vim9
+- [x] Vim 8 / Neovim (legacy Vimscript)
 
 > note: full test on linux/wsl but not windows!
 
-> note: only support vim9 in the latest version, checkout history for vim8
+> note: this vim8 branch uses legacy Vimscript (no vim9script), compatible with Vim 8+ and Neovim; the main branch uses vim9script.
 
 > note: Markdown 预览插件默认是注释状态，需要时按 [MANUAL.md](MANUAL.md) 的 12.1 启用。
 
