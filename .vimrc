@@ -881,10 +881,12 @@ function! s:StartAsyncTimer(key, tms) abort
         \ )
     let s:S_async_jobs[a:key].timer = timer
 
-    " *8是为了让AsyncTick的进度标能旋转2圈，避免填充quickfix耗时导致卡顿
-    " AsyncTick的旋转图标是四个一循环
+    " 注意：在一些性能很差的环境下（如WSL）quickfix填充每个批次时有可能很耗时导致Async
+    " 的进度显示卡顿，这时可以将计时设置成tms*8来缓解卡顿, AsyncTick的旋转图标是四个一
+    " 循环, tms*8是为了让AsyncTick的进度标能旋转2圈, 但是这样会导致分批填充延迟和变慢，
+    " 需要自行取舍，不过一般情况来说, 默认每批填充500条应该不会卡顿
     let timer2 = timer_start(
-        \ a:tms * 8,
+        \ a:tms,
         \ function('s:AsyncTickFillQuickfixWithBatch', [a:key]),
         \ {'repeat': -1}
         \ )
