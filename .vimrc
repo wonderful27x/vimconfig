@@ -3299,7 +3299,7 @@ function! s:BuildCmdGnuGrep(pattern, recursion) abort
     " include filters
     let inc = ''
     if &l:filetype ==# 'cpp' || &l:filetype ==# 'c'
-        inc =
+        let inc =
             \ "--include='*.c' "
             \ . "--include='*.cc' "
             \ . "--include='*.cpp' "
@@ -3317,14 +3317,14 @@ function! s:BuildCmdGnuGrep(pattern, recursion) abort
     " build grep command
     let grep_cmd = ''
     if a:recursion
-        grep_cmd =
+        let grep_cmd =
             \ 'Async grep -Rn '
             \ . inc
             \ . exc
             \ . a:pattern
             \ . ' .'
     else
-        grep_cmd =
+        let grep_cmd =
             \ 'Async grep -Hn '
             \ . a:pattern
             \ . ' ' . shellescape(expand('%:p'))
@@ -3337,7 +3337,7 @@ function! s:BuildCmdRipGrep(pattern, recursion) abort
     " include filters
     let inc = ''
     if &l:filetype ==# 'cpp' || &l:filetype ==# 'c'
-        inc =
+        let inc =
             \ "-g '*.c' "
             \ . "-g '*.cc' "
             \ . "-g '*.cpp' "
@@ -3355,14 +3355,14 @@ function! s:BuildCmdRipGrep(pattern, recursion) abort
     " build grep command
     let grep_cmd = ''
     if a:recursion
-        grep_cmd =
+        let grep_cmd =
             \ 'Async rg --vimgrep -H -n '
             \ . inc
             \ . exc
             \ . a:pattern
             \ . ' .'
     else
-        grep_cmd =
+        let grep_cmd =
             \ 'Async rg --vimgrep -H -n '
             \ . a:pattern
             \ . ' ' . shellescape(expand('%:p'))
