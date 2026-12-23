@@ -1261,6 +1261,7 @@ enddef
 
 # 填充前判断是否需要跟随quickfix底部
 # - fol != 1: 不跟随
+# - 当前subjob第一次填充: 总是跟随，避免旧quickfix窗口光标不在底部导致新任务不跟随
 # - quickfix窗口未打开: 允许跟随（如果 o=1，本次填充会打开窗口并直接滚到底部）
 # - quickfix窗口已打开: 只有光标位于最后一行时才跟随；
 #   用户把光标往上移动到旧结果时不跟随，避免每次填充都被强行拉回底部
@@ -1268,6 +1269,11 @@ def ShouldFollowQuickfixBottom(key: string): bool
     var subjob = GetCurrSubjob(key)
     if get(subjob, 'fol', '0') !=# '1'
         return false
+    endif
+
+    # 新job/subjob第一次填充：不管旧quickfix窗口停在哪里，都跟随到新列表底部
+    if !S_async_jobs[key].qfx_filled
+        return true
     endif
 
     var qfwin = getqflist({'winid': 0}).winid
