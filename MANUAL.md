@@ -602,7 +602,8 @@ Visual 选中一段：\g      → 预填搜索选中文本
 - `m=2`（默认）：显示进度，并在 `running ...` 后面附带最后一条 stdout/stderr 输出。
 - `mod=raw`：实时接收原始输出，不等待换行，适合 `git clone --progress` 这类用 `\r` 刷新的进度命令；含 `--progress` 的 git 命令已默认使用 `mod=raw`、`bat=-1`、`fol=1`。需要中间进度显示时配合 `m=2` 使用。
 - `bat=N`：开启 quickfix 分批填充。默认 `bat=0` 关闭；`bat=-1` 使用默认批量 500；每批最多 `N` 行，并会被限制不超过 `S_async_max_fill_first_time`（默认 1000）。
-  - 运行中大约每 1.6 秒（进度 timer 200ms × 8）填一批，任务结束后剩余部分照常填入；配合 `o=1` 可以看到 quickfix 在运行期间逐步增加。
+  - 运行中默认每 200ms（与进度 timer 相同的 `tms` 间隔）填一批，任务结束后剩余部分照常填入；配合 `o=1` 可以看到 quickfix 在运行期间逐步增加。
+  - 如果在性能较差的环境（如 WSL）下填充耗时导致进度显示卡顿，可以把 `.vimrc` 中 `timer2` 的间隔改成 `tms * 8`，代价是分批填充延迟并变慢（约 1.6s 一批），需要自行取舍。
   - 目前只支持 `fil=out/err/all`；`fil=asp` 或同时运行多个 Async 任务时不支持，会给出 Warning 并停止当前任务。
   - 例子：`:Async <o=1|bat=500|fol=1> rg --vimgrep -H -n "TODO" .`
 - `fol=1`：填充后自动跟随 quickfix 底部。只有在填充前 quickfix 窗口的光标位于最后一行时，才会把当前项移到最后一项；用户把光标往上移动到旧结果时不会被拉回。默认 `fol=0` 关闭，含 `--progress` 的 git 命令默认开启。
