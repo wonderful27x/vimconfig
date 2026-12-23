@@ -2037,7 +2037,11 @@ def AsyncTick(key: string, timer: number)
 
     var extra_msg = GetCurrSubjob(key).m == '2' ? GetLastItemOfOutput(key, ' | ') : ""
     if GetCurrSubjob(key).m != '1'
-        echo 'Async-' .. GetCurrSubjobProgram(key) .. ' running ... ' .. chars[S_async_tick_ctr.index] .. extra_msg
+        var msg = 'Async-' .. GetCurrSubjobProgram(key) .. ' running ... ' .. chars[S_async_tick_ctr.index] .. extra_msg
+        # 限制进度消息在一行内，消息过长时 Vim/Neovim 会弹出 Press ENTER 提示
+        # showcmd 会占用命令行右侧约11列（Neovim 实测），宽度需要预留这部分空间
+        var maxwidth = &columns - (&showcmd ? 12 : 2)
+        echo TruncateDisplay(msg, max([1, maxwidth]))
     endif
 enddef
 
@@ -2047,6 +2051,21 @@ def GetLastItemOfOutput(key: string, prefix: string): string
         return ''
     endif
     return prefix .. last
+enddef
+
+# 限制消息显示宽度：保留开头（程序名前缀 + last_output 开头），裁掉超长末尾
+# 避免 echo 整行超过终端宽度时 Vim/Neovim 触发 hit-enter 提示
+def TruncateDisplay(text: string, maxwidth: number): string
+    if maxwidth <= 0 || strdisplaywidth(text) <= maxwidth
+        return text
+    endif
+
+    # 先按字符数截断，再按显示宽度收紧，以正确处理中文等宽字符
+    var shown = strcharpart(text, 0, maxwidth)
+    while !empty(shown) && strdisplaywidth(shown) > maxwidth
+        shown = strcharpart(shown, 0, strchars(shown) - 1)
+    endwhile
+    return shown
 enddef
 # }}}
 
