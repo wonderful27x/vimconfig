@@ -1668,7 +1668,12 @@ def AsyncHighlight()
     # 先清除残留配色
     # call clearmatches()
     for id in get(w:, 'async_highlight_ids', [])
-        matchdelete(id)
+        # match 可能已被其他操作清除，删除失败不能中断 Async 的 quickfix 填充
+        try
+            matchdelete(id)
+        catch
+            # ignore stale match id
+        endtry
     endfor
     w:async_highlight_ids = []
 
@@ -1676,10 +1681,13 @@ def AsyncHighlight()
     # echom 'quickfix title: ' .. title
 
     # 根据不同命令设置不同颜色高亮
-    if title =~# '^Async git'
-        call AsyncHighlight_git(title)
-    else
-    endif
+    try
+        if title =~# '^Async git'
+            call AsyncHighlight_git(title)
+        endif
+    catch
+        # 高亮失败不能影响 Async 正常完成
+    endtry
 enddef
 
 # ==========git highlight========== {{{
