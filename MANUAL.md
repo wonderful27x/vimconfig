@@ -45,6 +45,8 @@
 2. 把本仓库的 `.vimrc` 复制到 `~/.vimrc`（或 `source` 它）；
 3. 打开 Vim，执行 `:PlugInstall`。
 
+> Neovim 用户请使用 `vim8` 分支的配置（Neovim 不支持 `vim9script`），具体放置方式见 [3.5 Neovim 使用方式](#manual-neovim)。
+
 **先记住这 10 个键，够你用一天**：
 
 | 按键 | 作用 |
@@ -170,6 +172,102 @@
 Vim 里 Ctrl 的使用频率比 Shift 还高。把 CapsLock 换成 Ctrl，是这份配置的“隐藏前置条件”。
 
 > 这一步在操作系统层面做，不在 `.vimrc` 里；配置本身只负责把 Ctrl 用在刀刃上。
+
+<a name="manual-neovim"></a>
+
+#### 3.5 Neovim 使用方式
+
+Neovim 不支持 `vim9script`，所以请使用 **`vim8` 分支**的配置（传统 Vimscript 版本）。`vim8` 分支已经适配了 Neovim 的 `jobstart` / `jobstop`，Async、quickfix 高亮、光标高亮等都可以使用。
+
+**方式一：使用 `init.lua` + `vimrc.vim`（推荐，方便同时写 Lua 配置）**
+
+1. 把 `vim8` 分支的 `.vimrc` 复制到 Neovim 配置目录，并命名为 `vimrc.vim`：
+
+   ```bash
+   mkdir -p ~/.config/nvim
+   cp /path/to/vimconfig/.vimrc ~/.config/nvim/vimrc.vim
+   ```
+
+2. 创建 `~/.config/nvim/init.lua`：
+
+   ```lua
+   vim.env.MYVIMRC = vim.fn.stdpath('config') .. '/vimrc.vim'
+   vim.cmd('source ' .. vim.fn.fnameescape(vim.env.MYVIMRC))
+   ```
+
+   `vim.env.MYVIMRC` 这一步很重要：配置里的 `\sv` 会执行 `:source $MYVIMRC`，如果不把 `$MYVIMRC` 指向 `vimrc.vim`，Neovim 会把 `init.lua` 当 Vimscript 执行而报错。
+
+3. 安装 Neovim 版 vim-plug：
+
+   ```bash
+   curl -fLo ~/.local/share/nvim/site/autoload/plug.vim --create-dirs \
+     https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
+   ```
+
+   `plug#begin()` 不带参数时会自动使用 `stdpath('data') . '/plugged'`。
+
+4. 打开 `nvim`，执行：
+
+   ```vim
+   :PlugInstall
+   ```
+
+**方式二：只使用 `init.vim`（不写 Lua 配置）**
+
+把 `vim8` 分支的 `.vimrc` 直接复制到：
+
+```text
+~/.config/nvim/init.vim
+```
+
+然后确保 `~/.config/nvim/` 下没有 `init.lua`。Neovim 0.13+ 同时存在 `init.lua` 和 `init.vim` 会报：
+
+```text
+E5422: Conflicting configs
+```
+
+**注意 `VIMRUNTIME` 环境变量**
+
+不要在 shell 里全局导出 Vim 的 `VIMRUNTIME`（例如 `/usr/local/share/vim/vim92`）。否则 Neovim 会去加载 Vim 9 的 runtime 文件，出现大量 `E480: No match: 9script` 或 `ftplugin.vim` 报错。
+
+配置本身已经做了保护：
+
+- Neovim 下不加载 `$VIMRUNTIME/defaults.vim`；
+- Neovim 下不执行 `runtime macros/matchit.vim`（Neovim 已内置 matchit）；
+- `hlget` / `hlset`、`prop_remove` 等 Vim/Neovim 差异也有兼容判断。
+
+在 Neovim 中检查：
+
+```vim
+:echo $VIMRUNTIME
+" 应该是 Neovim 自己的 runtime，而不是 Vim 的 vim92 目录
+```
+
+**验证是否配置成功**
+
+```vim
+:echo $MYVIMRC
+" 方式一应输出 ~/.config/nvim/vimrc.vim
+:echo exists(':Async')
+" 应输出 2
+:echo v:errmsg
+" 应为空
+:Async <m=1> echo "hello nvim"
+:Async <o=1> git status
+:AsyncQuery --table
+```
+
+`\sv` 重新加载配置、`\giw` 异步 grep、`bat`/`fol` 分批填充、quickfix 高亮在 Neovim 下都可以正常工作。
+
+**更新配置**
+
+以后更新 `vim8` 分支后，重新复制 `.vimrc` 即可：
+
+```bash
+cp /path/to/vimconfig/.vimrc ~/.config/nvim/vimrc.vim
+```
+
+> 不建议把 `~/.config/nvim/vimrc.vim` 直接软链接到仓库 `.vimrc` 后又在 `main` / `vim8` 分支之间切换：切到 `main` 会读到 Vim9script 版本，Neovim 无法解析。若使用软链接，请确保始终停留在 `vim8` 分支。
 
 ---
 
