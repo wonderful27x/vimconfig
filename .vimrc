@@ -3630,7 +3630,7 @@ let g:lsp_use_native_client = 1
 let g:lsp_auto_enable = 0
 
 " 语义高亮, 速度有些慢
-let g:lsp_semantic_enabled = 1
+let g:lsp_semantic_enabled = 0
 let g:lsp_semantic_delay = 500
 
 " 禁止光标停留自动高亮
