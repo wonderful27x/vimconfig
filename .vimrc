@@ -1,8 +1,7 @@
-
+" echo "My best vim == >^.^< =="
 
 " vim8 branch: legacy Vimscript version (no vim9script)
 " Compatible with Vim 8+ and Neovim. The main branch keeps the vim9script version.
-" echo "My best vim == >^.^< =="
 
 " Quick Start
 " -----------
@@ -563,7 +562,7 @@ let s:S_custom_schedule_window = {}
 " 打开窗口并初始化, titile: 窗口标题 timer_fun: timer回调函数名 time刷新时间
 function! s:OpenCustomScheduleWindow(title, timer_fun, time) abort
     " 复用同标题窗口
-    let exist = bufnr('[' . a:title . ']')
+    let exist = bufnr('^' . escape('[' . a:title . ']', '[]*?') . '$')
     if exist != -1
         let wins = win_findbuf(exist)
         if !empty(wins)
