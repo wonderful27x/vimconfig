@@ -541,7 +541,7 @@ var S_custom_schedule_window = {}
 # 打开窗口并初始化, titile: 窗口标题 timer_fun: timer回调函数名 time刷新时间
 def OpenCustomScheduleWindow(title: string, timer_fun: string, time: number)
     # 复用同标题窗口
-    var exist = bufnr('[' .. title .. ']')
+    var exist = bufnr('^' .. escape('[' .. title .. ']', '[]*?') .. '$')
     if exist != -1
         var wins = win_findbuf(exist)
         if !empty(wins)
